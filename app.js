@@ -30,7 +30,21 @@ const store = {
 };
 
 // Entry: { id, ts (ISO time), text, editedAt? }
-let entries = store.get(KEY_ENTRIES, []);
+// Clean up an entry from storage or a backup file so odd values can't break the app.
+function cleanEntry(e) {
+  if (!e || typeof e !== 'object' || typeof e.text !== 'string' || !e.text.trim()) return null;
+  if (e.id == null || e.id === '' || e.ts == null || e.ts === '') return null;
+  const d = new Date(e.ts);
+  if (isNaN(d)) return null;
+  const out = { id: String(e.id), ts: d.toISOString(), text: e.text };
+  if (e.editedAt && !isNaN(new Date(e.editedAt))) out.editedAt = new Date(e.editedAt).toISOString();
+  return out;
+}
+function cleanList(list) {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : []).map(cleanEntry).filter(e => e && !seen.has(e.id) && seen.add(e.id));
+}
+let entries = cleanList(store.get(KEY_ENTRIES, []));
 let meta = store.get(KEY_META, {});
 const saveEntries = () => store.set(KEY_ENTRIES, entries);
 const saveMeta = () => store.set(KEY_META, meta);
@@ -144,6 +158,7 @@ function startListening() {
   voice.interim = '';
   voice.want = true;
   voice.blocked = false;
+  voice.quickEnds = 0;
   openSession();
   renderRecorderState();
 }
@@ -175,6 +190,9 @@ function openSession() {
     } else if (ev.error === 'audio-capture') {
       voice.want = false;
       toast('No microphone found.');
+    } else if (ev.error === 'network' || ev.error === 'language-not-supported' || ev.error === 'bad-grammar') {
+      voice.want = false;
+      toast('Voice typing stopped. Check your connection and try again.');
     }
     // 'no-speech' and 'aborted' are normal pauses; onend handles restarting.
   };
@@ -182,21 +200,29 @@ function openSession() {
   // iPhone stops listening after a pause. Keep what we heard, and start again
   // if the user hasn't tapped stop.
   rec.onend = () => {
+    if (voice.rec !== rec) return; // an old session we already let go of
     commitSession();
-    if (voice.want) {
-      try { openSession(); return; } catch (e) { voice.want = false; }
+    // Guard against a tight restart loop if the engine keeps ending straight away.
+    const now = Date.now();
+    voice.quickEnds = (now - voice.startedAt < 1500) ? (voice.quickEnds || 0) + 1 : 0;
+    if (voice.want && voice.quickEnds < 5) {
+      try { openSession(); } catch (e) { voice.want = false; }
+      if (voice.want) return;
     }
+    voice.want = false;
     voice.rec = null;
     renderRecorderState();
   };
 
   voice.rec = rec;
+  voice.startedAt = Date.now();
   try {
     rec.start();
   } catch (e) {
     voice.want = false;
     voice.rec = null;
     toast('Could not start listening. Try again.');
+    renderRecorderState();
   }
 }
 
@@ -215,6 +241,24 @@ function stopListening() {
   if (voice.rec) {
     try { voice.rec.stop(); } catch (e) { /* already stopped */ }
   }
+  renderRecorderState();
+}
+
+// Stop listening and throw away whatever the engine still has in flight.
+function cancelListening() {
+  voice.want = false;
+  const rec = voice.rec;
+  voice.rec = null;
+  if (rec) {
+    rec.onresult = null;
+    rec.onerror = null;
+    rec.onend = null;
+    try { rec.abort(); } catch (e) { /* already stopped */ }
+  }
+  voice.final = '';
+  voice.interim = '';
+  const live = $('#interim');
+  if (live) live.textContent = '';
   renderRecorderState();
 }
 
@@ -254,9 +298,8 @@ const STOP_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true
 // ---------- Saving entries ----------
 function saveDraftAsEntry() {
   if (voice.want) {
-    voice.want = false;
-    if (voice.rec) { try { voice.rec.abort(); } catch (e) { /* ignore */ } }
     commitSession();
+    cancelListening();
   }
   const ta = $('#draft');
   const text = tidy(ta ? ta.value : draftText());
@@ -343,7 +386,8 @@ function exportCSV() {
       e.id
     ]);
   });
-  const text = rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+  // The leading BOM tells Excel the file is UTF-8, so accents and emoji show correctly.
+  const text = '\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
   shareOrDownload(`daily-voice-${todayKey()}.csv`, text, 'text/csv', 'Daily Voice entries');
 }
 
@@ -356,10 +400,11 @@ function onRestoreFile(ev) {
       const data = JSON.parse(reader.result);
       if (!data || data.app !== 'daily-voice' || !Array.isArray(data.entries)) throw new Error('bad');
       const have = new Set(entries.map(e => e.id));
-      const valid = data.entries.filter(e => e && e.id && e.ts && typeof e.text === 'string' && !isNaN(new Date(e.ts)));
-      const add = valid.filter(e => !have.has(e.id));
-      entries = entries.concat(add);
-      saveEntries();
+      const add = cleanList(data.entries).filter(e => !have.has(e.id));
+      if (add.length) {
+        entries = entries.concat(add);
+        if (!saveEntries()) { entries = entries.slice(0, entries.length - add.length); return; }
+      }
       toast(add.length ? `Restored ${add.length} entr${add.length === 1 ? 'y' : 'ies'}` : 'Nothing new in that backup. Your entries are all here.');
       render();
     } catch (e) {
@@ -384,7 +429,10 @@ function setTab(tab) {
   editingId = null;
   confirmDeleteId = null;
   confirmWipe = false;
-  document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.tabbar button').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   render();
   window.scrollTo(0, 0);
 }
@@ -404,30 +452,36 @@ function backupBanner() {
 
 function entryHTML(e, highlight) {
   if (editingId === e.id) {
-    return `<div class="entry" data-id="${e.id}">
+    return `<div class="entry" data-id="${esc(e.id)}">
       <div class="time">${esc(timeOf(e))}</div>
       <textarea id="editText" aria-label="Edit entry">${esc(e.text)}</textarea>
       <div class="actions">
         <button class="btn link" data-act="cancelEdit">Cancel</button>
-        <button class="btn" data-act="saveEdit" data-id="${e.id}">Save</button>
+        <button class="btn" data-act="saveEdit" data-id="${esc(e.id)}">Save</button>
       </div></div>`;
   }
   let body = esc(e.text);
   if (highlight) {
-    const re = new RegExp('(' + highlight.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
-    body = body.replace(re, '<mark>$1</mark>');
+    // Mark matches in the plain text first, then escape each piece, so & and quotes stay intact.
+    const re = new RegExp(highlight.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    let html = '', last = 0, m;
+    while ((m = re.exec(e.text)) !== null) {
+      html += esc(e.text.slice(last, m.index)) + '<mark>' + esc(m[0]) + '</mark>';
+      last = m.index + m[0].length;
+    }
+    body = html + esc(e.text.slice(last));
   }
   const confirming = confirmDeleteId === e.id;
-  return `<div class="entry" data-id="${e.id}">
+  return `<div class="entry" data-id="${esc(e.id)}">
     <div class="time">${esc(timeOf(e))}${e.editedAt ? ' <span class="muted small">(edited)</span>' : ''}</div>
     <p class="text">${body}</p>
     <div class="actions">
       ${confirming
         ? `<span class="muted small" style="align-self:center">Delete this entry?</span>
            <button class="btn link" data-act="cancelDelete">Keep</button>
-           <button class="btn danger" data-act="doDelete" data-id="${e.id}">Delete</button>`
-        : `<button class="btn link" data-act="edit" data-id="${e.id}">Edit</button>
-           <button class="btn link" data-act="askDelete" data-id="${e.id}">Delete</button>`}
+           <button class="btn danger" data-act="doDelete" data-id="${esc(e.id)}">Delete</button>`
+        : `<button class="btn link" data-act="edit" data-id="${esc(e.id)}">Edit</button>
+           <button class="btn link" data-act="askDelete" data-id="${esc(e.id)}">Delete</button>`}
     </div></div>`;
 }
 
@@ -438,7 +492,7 @@ function renderToday() {
   $('#title').textContent = 'Daily Voice';
   const draft = voice.want ? joinText(voice.base, voice.final) : draftText();
   const hint = voice.supported
-    ? (k === t ? 'Say what you did, how you feel, or how work went.' : `This entry will be saved on ${esc(prettyDate(k))}.`)
+    ? (k === t ? 'Say what you did, how you feel, or how work went.' : `Saving now adds this entry to ${esc(k === addDays(t, -1) ? 'yesterday' : longDate(k))}.`)
     : 'Voice typing isn\'t available here. Tap the box, then the mic on your keyboard.';
 
   app.innerHTML = `
@@ -448,7 +502,7 @@ function renderToday() {
       <p class="mic-label" id="micLabel">${voice.want ? 'Listening. Tap to stop.' : (draft ? 'Tap to add more' : 'Tap and talk')}</p>
       <p class="muted small mic-hint">${hint}</p>
       <div class="draft">
-        <textarea id="draft" placeholder="Your words show up here. You can fix them before saving.">${esc(draft)}</textarea>
+        <textarea id="draft" aria-label="Your entry" placeholder="Your words show up here. You can fix them before saving.">${esc(draft)}</textarea>
         <div class="interim small" id="interim"></div>
         <div class="row between">
           <button class="btn link" id="clearDraft" data-act="clearDraft">Clear</button>
@@ -474,11 +528,6 @@ function renderToday() {
 
 function renderHistory() {
   $('#title').textContent = 'History';
-  const q = searchQuery.trim().toLowerCase();
-  const matches = q ? entries.filter(e => e.text.toLowerCase().includes(q)) : entries;
-  const byDay = {};
-  matches.forEach(e => { (byDay[entryDay(e)] = byDay[entryDay(e)] || []).push(e); });
-  const days = Object.keys(byDay).sort().reverse();
   const totalDays = new Set(entries.map(entryDay)).size;
 
   app.innerHTML = `
@@ -492,9 +541,24 @@ function renderHistory() {
     </div>
     <div class="card">
       <input type="search" id="search" placeholder="Search your entries, like walk or laundry" value="${esc(searchQuery)}" aria-label="Search entries">
-      ${q ? `<p class="muted small">${matches.length} match${matches.length === 1 ? '' : 'es'} for "${esc(searchQuery.trim())}"</p>` : ''}
+      <p class="muted small" id="matchCount" role="status"></p>
     </div>
-    ${days.length ? days.map(k => {
+    <div id="results"></div>`;
+  renderHistoryResults();
+}
+
+function renderHistoryResults() {
+  const box = $('#results');
+  if (!box) return;
+  const q = searchQuery.trim().toLowerCase();
+  const matches = q ? entries.filter(e => e.text.toLowerCase().includes(q)) : entries;
+  const byDay = {};
+  matches.forEach(e => { (byDay[entryDay(e)] = byDay[entryDay(e)] || []).push(e); });
+  const days = Object.keys(byDay).sort().reverse();
+  const count = $('#matchCount');
+  count.textContent = q ? `${matches.length} match${matches.length === 1 ? '' : 'es'} for "${searchQuery.trim()}"` : '';
+  count.hidden = !q;
+  box.innerHTML = `${days.length ? days.map(k => {
       const list = byDay[k].sort((a, b) => b.ts.localeCompare(a.ts));
       return `<div class="card daygroup">
         <div class="row between">
@@ -565,7 +629,7 @@ document.addEventListener('click', (ev) => {
       saveDraftAsEntry();
       break;
     case 'clearDraft':
-      if (voice.want) stopListening();
+      if (voice.want) cancelListening();
       voice.base = ''; voice.final = ''; voice.interim = '';
       setDraft('');
       $('#draft').value = '';
@@ -645,16 +709,14 @@ document.addEventListener('click', (ev) => {
 
 document.addEventListener('input', (ev) => {
   if (ev.target.id === 'draft') {
-    if (voice.want) voice.base = ev.target.value; // typing while listening
+    // Typing while listening: keep what's in the box and stop the mic, so words aren't doubled.
+    if (voice.want) cancelListening();
+    voice.base = ev.target.value;
     setDraft(ev.target.value);
     updateDraftButtons();
   } else if (ev.target.id === 'search') {
     searchQuery = ev.target.value;
-    const pos = ev.target.selectionStart;
-    renderHistory();
-    const s = $('#search');
-    s.focus();
-    s.setSelectionRange(pos, pos);
+    renderHistoryResults();
   }
 });
 
@@ -662,10 +724,22 @@ document.addEventListener('change', (ev) => {
   if (ev.target.id === 'restoreFile') onRestoreFile(ev);
 });
 
-// Stop the mic if the app goes to the background.
+// Stop the mic if the app goes to the background. When it comes back on a new day,
+// move from the old "today" to the real today so entries don't land on yesterday.
+let lastToday = todayKey();
+function checkNewDay() {
+  const t = todayKey();
+  if (t === lastToday) return;
+  if (viewDate === lastToday) viewDate = t;
+  lastToday = t;
+  if (!editingId && !voice.want) render();
+}
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && voice.want) stopListening();
+  if (document.hidden) { if (voice.want) stopListening(); }
+  else checkNewDay();
 });
+window.addEventListener('pageshow', checkNewDay);
+setInterval(checkNewDay, 60000);
 
 // ---------- Start ----------
 setTab('today');
