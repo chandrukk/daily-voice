@@ -1,0 +1,208 @@
+// Unit tests for the insights engine. Run with: node --test tests/
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const I = require('../insights.js');
+
+const at = (h, m = 0, day = 30) => new Date(2026, 10, day, h, m).toISOString();
+let n = 0;
+const entry = (text, ts, extra) => Object.assign({ id: 'e' + (n++), ts, text }, extra);
+
+test('tags: chores and exercise from a typical update', () => {
+  assert.deepEqual(I.autoTags('did the dishwasher and laundry, then a 30 minute walk'), ['Chores', 'Exercise']);
+});
+
+test('tags: no match gives Other, never blank', () => {
+  assert.deepEqual(I.autoTags('hmm'), ['Other']);
+  assert.deepEqual(I.autoTags(''), ['Other']);
+});
+
+test('tags: same text always gives the same tags', () => {
+  const t = 'Hard day at work, then picked the kids up from school';
+  assert.deepEqual(I.autoTags(t), I.autoTags(t));
+  assert.deepEqual(I.autoTags(t), ['Work', 'Family']);
+});
+
+test('tags: fast enough (under 50 ms per entry)', () => {
+  const text = 'Worked on the report, had a meeting, cooked dinner, walked the dog and felt pretty good about it. '.repeat(20);
+  const t0 = Date.now();
+  for (let i = 0; i < 200; i++) I.autoTags(text + i);
+  assert.ok((Date.now() - t0) / 200 < 50);
+});
+
+// Mood test set: [sentence, expected score from -2 (Rough) to +2 (Great)].
+const MOOD_SET = [
+  ['Great mood today, went for an evening walk', 2],
+  ['Hard day at work, exhausted', -2],
+  ['Did the laundry', 0],
+  ['Not bad', 0],
+  ['Not great', -1],
+  ['I feel so happy and grateful today', 2],
+  ['Pretty good day overall', 1],
+  ['Feeling stressed about the deadline', -1],
+  ['Terrible night, could not sleep, awful headache', -2],
+  ['Had an amazing dinner with friends', 2],
+  ['Work was fine', 0],
+  ['Bit tired but okay', 0],
+  ['I am so frustrated with this project', -2],
+  ['Kids were wonderful today, so much fun at the park', 2],
+  ['Meh, nothing special', -1],
+  ['Productive morning, cleared my inbox', 1],
+  ['Feeling anxious about tomorrow', -1],
+  ['Lovely walk in the sun', 1],
+  ['Worst day in a long time', -2],
+  ['Picked up groceries', 0],
+  ['Really enjoyed the yoga class', 2],
+  ['I was not happy with how the meeting went', -1],
+  ['Proud of finishing the presentation', 1],
+  ['Feeling a bit lonely tonight', -1],
+  ['Relaxing evening watching a movie', 1],
+  ['The commute was annoying and slow', -1],
+  ['Excited for the weekend', 1],
+  ['Sick with a cold, stayed in bed', -1],
+  ['Took the kid to the bus stop', 0],
+  ['Great workout, feeling energized', 2],
+  ['Disappointed that the trip got cancelled', -1],
+  ['Calm and peaceful morning', 2],
+  ['So overwhelmed with everything', -2],
+  ['Had a nice chat with mom', 1],
+  ['Long day, still a lot to do', -1],
+  ['Finally fixed the bug, feeling accomplished', 2],
+  ['Burned out, no energy left', -2],
+  ['Cooked dinner', 0],
+  ['Did not sleep well, feeling drained', -2],
+  ['Good meeting with the team, things went well', 2],
+  ['Not stressed at all today', 0],
+  ['Boring afternoon', -1]
+];
+
+test(`mood: at least 80% of ${MOOD_SET.length} sentences within one step`, () => {
+  let within = 0;
+  const misses = [];
+  for (const [s, want] of MOOD_SET) {
+    const got = I.moodScore(s);
+    if (Math.abs(got - want) <= 1) within++; else misses.push(`${s} -> ${got} (want ${want})`);
+  }
+  const rate = within / MOOD_SET.length;
+  assert.ok(MOOD_SET.length >= 40);
+  assert.ok(rate >= 0.8, `only ${Math.round(rate * 100)}% within one step. Misses:\n${misses.join('\n')}`);
+});
+
+test('mood: examples from the backlog', () => {
+  assert.ok(I.moodScore('great mood today, went for an evening walk') >= 1);
+  assert.ok(I.moodScore('hard day at work, exhausted') <= -1);
+  assert.equal(I.moodScore('did the laundry'), 0);
+  assert.ok(I.moodScore('not bad') >= 0, 'not bad is not negative');
+  assert.ok(I.moodScore('not great') <= 0, 'not great is not positive');
+});
+
+test('mood labels', () => {
+  assert.equal(I.moodLabel(-2), 'Rough');
+  assert.equal(I.moodLabel(0), 'Okay');
+  assert.equal(I.moodLabel(1.6), 'Great');
+});
+
+test('things done: actions, inherited verbs, no duplicates, max 8 words', () => {
+  assert.deepEqual(I.thingsDone('did the dishwasher and laundry, then a 30 minute walk'), ['Did the dishwasher', 'Did laundry']);
+  assert.deepEqual(I.thingsDone('Took the kid to the bus stop at 7:40 and then had a meeting with the client. Reminder: buy milk'),
+    ['Took the kid to the bus stop', 'Had a meeting with the client']);
+  assert.deepEqual(I.thingsDone('Called mom. Called mom again later.'), ['Called mom']);
+  I.thingsDone('Finished the very long and complicated quarterly financial planning report for the whole team today')
+    .forEach(i => assert.ok(i.split(' ').length <= 8));
+  assert.deepEqual(I.thingsDone('It was a nice day and I felt good'), []);
+});
+
+test('user choices win over automatic tags and mood', () => {
+  const e = entry('did the laundry', at(9), { tags: ['Family'], mood: 2 });
+  const a = I.analyze(e);
+  assert.deepEqual(a.tags, ['Family']);
+  assert.equal(a.mood, 2);
+  assert.ok(a.tagsManual && a.moodManual);
+});
+
+test('day digest: summary, top 3 and mood arc', () => {
+  const day = [
+    entry('Took the kid to the bus stop, then hard day at work, exhausted', at(8)),
+    entry('Finally finished the quarterly report, big relief', at(14)),
+    entry('Went for an evening walk, great mood now', at(19)),
+    entry('Did the dishwasher and laundry', at(21))
+  ];
+  const d = I.dayDigest(day);
+  assert.equal(d.count, 4);
+  assert.equal(d.top3.length, 3);
+  assert.match(d.top3[0].text, /finished the quarterly report/i);
+  assert.match(d.summary, /^A steady day, mostly /);
+  assert.match(d.summary, /Mood started rough and picked up to okay/);
+  assert.match(d.summary, /Main things: /);
+  assert.ok(d.summary.split(/(?<=\.)\s/).length <= 3);
+});
+
+test('day digest: pinned items come first', () => {
+  const day = [entry('Cooked dinner. Walked the dog. Paid the bills.', at(18))];
+  const d = I.dayDigest(day, { pins: ['Paid the bills'] });
+  assert.equal(d.top3[0].text, 'Paid the bills');
+  assert.ok(d.top3[0].pinned);
+});
+
+test('day digest: fewer than 3 actions falls back to strong moments', () => {
+  const d = I.dayDigest([entry('Feeling really stressed about money', at(10)), entry('Called the bank', at(11))]);
+  assert.equal(d.top3.length, 2);
+});
+
+test('summaries never invent: every top item comes from the text', () => {
+  const day = [entry('Fixed the sink and baked bread', at(10)), entry('Read a book', at(20))];
+  const all = day.map(e => e.text.toLowerCase()).join(' ');
+  I.dayDigest(day).top3.forEach(t => {
+    t.text.toLowerCase().split(' ').filter(w => !['did', 'took'].includes(w)).forEach(w => assert.ok(all.includes(w), w));
+  });
+});
+
+test('period ranges: week starts Monday by default, month and year', () => {
+  assert.deepEqual(I.periodRange('week', '2026-11-30'), { start: '2026-11-30', end: '2026-12-06' }); // a Monday
+  assert.deepEqual(I.periodRange('week', '2026-11-29'), { start: '2026-11-23', end: '2026-11-29' });
+  assert.deepEqual(I.periodRange('week', '2026-11-30', 0), { start: '2026-11-29', end: '2026-12-05' });
+  assert.deepEqual(I.periodRange('month', '2026-02-10'), { start: '2026-02-01', end: '2026-02-28' });
+  assert.deepEqual(I.periodRange('year', '2026-06-01'), { start: '2026-01-01', end: '2026-12-31' });
+  assert.equal(I.shiftPeriod('month', '2026-01-15', -1), '2025-12-01');
+});
+
+test('period digest: week summary, habits, comparison', () => {
+  const all = [];
+  for (let d = 16; d <= 22; d++) all.push(entry('Long meeting at work, tired', at(18, 0, d)));
+  for (let d = 23; d <= 29; d++) {
+    all.push(entry('Went for a walk, great mood', at(7, 0, d)));
+    if (d % 2) all.push(entry('Worked on the report', at(14, 0, d)));
+  }
+  const p = I.periodDigest(all, 'week', '2026-11-25');
+  assert.equal(p.start, '2026-11-23');
+  assert.equal(p.days.length, 7);
+  assert.match(p.summary[0], /You journaled 7 of 7 days this week/);
+  assert.match(p.summary[1], /better than last week/);
+  assert.match(p.summary[2], /more exercise/);
+  assert.equal(p.habits.find(h => h.tag === 'Exercise').days, 7);
+  assert.equal(p.heat.length, 7);
+  assert.ok(p.topItems.length >= 1);
+});
+
+test('year digest has 12 months', () => {
+  const p = I.periodDigest([entry('Went for a walk', at(9, 0, 3))], 'year', '2026-11-03');
+  assert.equal(p.byMonth.length, 12);
+  assert.equal(p.byMonth[10].days, 1);
+});
+
+test('copy for Claude: day prompt includes every entry with its time', () => {
+  const day = [entry('First thing', at(8)), entry('Second thing', at(12))];
+  const p = I.claudePrompt('day', day, '2026-11-30');
+  assert.match(p, /Summarize my day/);
+  assert.match(p, /\] First thing/);
+  assert.match(p, /\] Second thing/);
+});
+
+test('copy for Claude: very long periods use day digests', () => {
+  const long = 'word '.repeat(3000);
+  const all = [];
+  for (let d = 1; d <= 10; d++) all.push(entry('Went for a walk. ' + long, at(9, 0, d)));
+  const p = I.claudePrompt('month', all, '2026-11-15');
+  assert.match(p, /Daily summaries, made by the app/);
+  assert.ok(p.length < 20000);
+});

@@ -29,7 +29,9 @@ const store = {
   }
 };
 
-// Entry: { id, ts (ISO time), text, editedAt? }
+// Entry: { id, ts (ISO time), text, editedAt?, tags? (your own tags), mood? (your own mood, -2..2) }
+// Tags, mood and "things done" are worked out by insights.js; tags/mood here are only set when you change them.
+const I = window.Insights;
 // Clean up an entry from storage or a backup file so odd values can't break the app.
 function cleanEntry(e) {
   if (!e || typeof e !== 'object' || typeof e.text !== 'string' || !e.text.trim()) return null;
@@ -38,6 +40,11 @@ function cleanEntry(e) {
   if (isNaN(d)) return null;
   const out = { id: String(e.id), ts: d.toISOString(), text: e.text };
   if (e.editedAt && !isNaN(new Date(e.editedAt))) out.editedAt = new Date(e.editedAt).toISOString();
+  if (Array.isArray(e.tags)) {
+    const tags = [...new Set(e.tags.filter(t => I.TAG_NAMES.includes(t)))];
+    if (tags.length) out.tags = tags;
+  }
+  if (Number.isInteger(e.mood) && e.mood >= -2 && e.mood <= 2) out.mood = e.mood;
   return out;
 }
 function cleanList(list) {
@@ -59,12 +66,13 @@ function esc(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-function toast(msg) {
+// toast('Saved') or toast('Deleted', { label: 'Undo', act: 'undoDelete' }) for a tappable action.
+function toast(msg, action) {
   const t = $('#toast');
-  t.textContent = msg;
+  t.innerHTML = esc(msg) + (action ? ` <button class="toast-btn" data-act="${esc(action.act)}">${esc(action.label)}</button>` : '');
   t.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { t.hidden = true; }, 2600);
+  toast._t = setTimeout(() => { t.hidden = true; }, action ? 6000 : 2600);
 }
 
 function dateKey(d) {
@@ -375,6 +383,7 @@ function saveDraftAsEntry() {
   setDraft('');
   voice.base = '';
   toast('Saved');
+  if (persisted === false && entries.length === 1) askPersist();
   renderToday();
 }
 
@@ -386,7 +395,8 @@ function backupDue() {
 }
 
 function backupJSON() {
-  return JSON.stringify({ app: 'daily-voice', version: 1, exportedAt: new Date().toISOString(), entries }, null, 2);
+  return JSON.stringify({ app: 'daily-voice', version: 2, exportedAt: new Date().toISOString(), entries,
+    pins: meta.pins || {} }, null, 2);
 }
 
 function download(name, text, type) {
@@ -431,15 +441,20 @@ function csvCell(v) {
 }
 
 function exportCSV() {
-  const rows = [['date', 'time', 'weekday', 'hour', 'words', 'text', 'id']];
+  const rows = [['date', 'time', 'weekday', 'hour', 'words', 'tags', 'mood_score', 'mood_label', 'things_done', 'text', 'id']];
   [...entries].sort((a, b) => a.ts.localeCompare(b.ts)).forEach(e => {
     const d = new Date(e.ts);
+    const a = I.analyze(e);
     rows.push([
       dateKey(d),
       d.toTimeString().slice(0, 5),
       d.toLocaleDateString('en-US', { weekday: 'short' }),
       d.getHours(),
       wordCount(e.text),
+      a.tags.join('|'),
+      a.mood,
+      a.moodLabel,
+      a.items.join('|'),
       e.text,
       e.id
     ]);
@@ -459,6 +474,13 @@ function onRestoreFile(ev) {
       if (!data || data.app !== 'daily-voice' || !Array.isArray(data.entries)) throw new Error('bad');
       const have = new Set(entries.map(e => e.id));
       const add = cleanList(data.entries).filter(e => !have.has(e.id));
+      if (data.pins && typeof data.pins === 'object') {
+        meta.pins = meta.pins || {};
+        Object.entries(data.pins).forEach(([k, v]) => {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(v) && !meta.pins[k]) meta.pins[k] = v.filter(x => typeof x === 'string').slice(0, 3);
+        });
+        saveMeta();
+      }
       if (add.length) {
         entries = entries.concat(add);
         if (!saveEntries()) { entries = entries.slice(0, entries.length - add.length); return; }
@@ -480,6 +502,12 @@ let editingId = null;
 let confirmDeleteId = null;
 let searchQuery = '';
 let confirmWipe = false;
+let tagEditId = null;
+let lastDeleted = null;
+const filters = { tag: '', mood: '', range: 'all' };
+let insightsKind = 'week';
+let insightsAnchor = todayKey();
+const weekStart = () => (meta.weekStart === 0 ? 0 : 1);
 
 function setTab(tab) {
   if (voice.want && tab !== 'today') stopListening();
@@ -487,6 +515,7 @@ function setTab(tab) {
   editingId = null;
   confirmDeleteId = null;
   confirmWipe = false;
+  tagEditId = null;
   document.querySelectorAll('.tabbar button').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tab);
     if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -498,6 +527,7 @@ function setTab(tab) {
 function render() {
   if (currentTab === 'today') renderToday();
   else if (currentTab === 'history') renderHistory();
+  else if (currentTab === 'insights') renderInsights();
   else renderSettings();
 }
 
@@ -508,7 +538,13 @@ function backupBanner() {
     <button class="btn" data-act="backup">Save backup</button></div>`;
 }
 
+const MOOD_EMOJI = { '-2': '😣', '-1': '😕', '0': '😐', '1': '🙂', '2': '😄' };
+const moodClass = (m) => 'm' + String(Math.round(m)).replace('-', 'n');
+
+function pinsFor(day) { return (meta.pins && meta.pins[day]) || []; }
+
 function entryHTML(e, highlight) {
+  const a = I.analyze(e);
   if (editingId === e.id) {
     return `<div class="entry" data-id="${esc(e.id)}">
       <div class="time">${esc(timeOf(e))}</div>
@@ -529,10 +565,32 @@ function entryHTML(e, highlight) {
     }
     body = html + esc(e.text.slice(last));
   }
+  const day = entryDay(e);
+  const pins = pinsFor(day);
   const confirming = confirmDeleteId === e.id;
+  const tagEditor = tagEditId === e.id ? `
+    <div class="tag-editor" role="group" aria-label="Change tags and mood">
+      <p class="small muted">Tap tags to turn them on or off.</p>
+      <div class="chips">${I.TAG_NAMES.map(t => `<button class="chip tag${a.tags.includes(t) ? ' on' : ''}" data-act="toggleTag" data-id="${esc(e.id)}" data-tag="${t}" aria-pressed="${a.tags.includes(t)}">${t}</button>`).join('')}</div>
+      <p class="small muted">Mood</p>
+      <div class="chips">${[-2, -1, 0, 1, 2].map(m => `<button class="chip mood ${moodClass(m)}${a.mood === m ? ' on' : ''}" data-act="setMood" data-id="${esc(e.id)}" data-mood="${m}" aria-pressed="${a.mood === m}">${MOOD_EMOJI[m]} ${I.moodLabel(m)}</button>`).join('')}</div>
+      <div class="row between">
+        <button class="btn link" data-act="resetTags" data-id="${esc(e.id)}" ${a.tagsManual || a.moodManual ? '' : 'disabled'}>Back to automatic</button>
+        <button class="btn" data-act="doneTags">Done</button>
+      </div>
+    </div>` : '';
   return `<div class="entry" data-id="${esc(e.id)}">
     <div class="time">${esc(timeOf(e))}${e.editedAt ? ' <span class="muted small">(edited)</span>' : ''}</div>
     <p class="text">${body}</p>
+    <div class="chips meta-chips">
+      <button class="chip mood ${moodClass(a.mood)}" data-act="editTags" data-id="${esc(e.id)}" aria-label="Mood ${a.moodLabel}${a.moodManual ? ', set by you' : ''}. Tap to change">${MOOD_EMOJI[a.mood]} ${a.moodLabel}</button>
+      ${a.tags.map(t => `<button class="chip tag" data-act="editTags" data-id="${esc(e.id)}" aria-label="Tag ${t}. Tap to change">${t}</button>`).join('')}
+    </div>
+    ${a.items.length ? `<div class="done-items"><span class="small muted">Done:</span> ${a.items.map(i => {
+      const pinned = pins.includes(i);
+      return `<button class="chip done${pinned ? ' on' : ''}" data-act="pin" data-day="${day}" data-item="${esc(i)}" aria-pressed="${pinned}" aria-label="${esc(i)}. ${pinned ? 'Pinned to top 3, tap to unpin' : 'Tap to pin to top 3'}">${pinned ? '★' : '☆'} ${esc(i)}</button>`;
+    }).join('')}</div>` : ''}
+    ${tagEditor}
     <div class="actions">
       ${confirming
         ? `<span class="muted small" style="align-self:center">Delete this entry?</span>
@@ -541,6 +599,41 @@ function entryHTML(e, highlight) {
         : `<button class="btn link" data-act="edit" data-id="${esc(e.id)}">Edit</button>
            <button class="btn link" data-act="askDelete" data-id="${esc(e.id)}">Delete</button>`}
     </div></div>`;
+}
+
+// ---------- Small charts (plain SVG, no library) ----------
+function sparkline(series) {
+  if (series.length < 2) return '';
+  const w = 120, h = 32, pad = 4;
+  const x = (i) => pad + i * (w - 2 * pad) / (series.length - 1);
+  const y = (v) => h / 2 - v * (h / 2 - pad) / 2;
+  const pts = series.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Mood through the day: ${series.map(v => I.moodLabel(v)).join(', ')}">
+    <line x1="0" x2="${w}" y1="${h / 2}" y2="${h / 2}" class="axis"/>
+    <polyline points="${pts}" class="line"/>
+    ${series.map((v, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="2.6" class="dot ${moodClass(v)}"/>`).join('')}
+  </svg>`;
+}
+
+function fmtTime(iso) { return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
+
+function dayCardHTML(k, list) {
+  const d = I.dayDigest(list, { pins: pinsFor(k) });
+  if (!d) return '';
+  return `<div class="card daycard" aria-label="Day at a glance">
+    <div class="row between"><h2>Day at a glance</h2><span class="source">On-device</span></div>
+    <p class="summary">${esc(d.summary)}</p>
+    ${d.top3.length ? `<h3 class="sub">Top 3</h3><ol class="top3">${d.top3.map(t => `<li><b>${t.pinned ? '★ ' : ''}${esc(t.text)}</b> <span class="muted small">${esc(t.why)}</span></li>`).join('')}</ol>` : ''}
+    <div class="glance">
+      <div><span class="k">Entries</span><span class="v">${d.count}</span></div>
+      <div><span class="k">Time</span><span class="v small">${esc(fmtTime(d.first))}${d.count > 1 ? ' to ' + esc(fmtTime(d.last)) : ''}</span></div>
+      <div><span class="k">Mood</span><span class="v small">${MOOD_EMOJI[Math.round(d.mood.avg)]} ${esc(I.moodLabel(d.mood.avg))}</span></div>
+    </div>
+    ${sparkline(d.mood.series)}
+    <div class="chips">${d.tags.slice(0, 3).map(t => `<span class="chip tag static">${t.tag} · ${t.count}</span>`).join('')}</div>
+    ${d.enough ? '' : '<p class="muted small">Add a few more updates for a fuller summary.</p>'}
+    <div class="row end"><button class="btn link" data-act="copyClaude" data-kind="day" data-day="${k}">Copy for Claude</button></div>
+  </div>`;
 }
 
 function renderToday() {
@@ -570,6 +663,8 @@ function renderToday() {
       </div>
     </div>
 
+    ${dayCardHTML(k, list)}
+
     <div class="card">
       <div class="row between day-nav">
         <button class="iconbtn" data-act="prevDay" aria-label="Previous day">&#8249;</button>
@@ -588,6 +683,7 @@ function renderToday() {
 function renderHistory() {
   $('#title').textContent = 'History';
   const totalDays = new Set(entries.map(entryDay)).size;
+  const opt = (v, label, cur) => `<option value="${esc(v)}"${String(cur) === String(v) ? ' selected' : ''}>${esc(label)}</option>`;
 
   app.innerHTML = `
     ${backupBanner()}
@@ -600,33 +696,168 @@ function renderHistory() {
     </div>
     <div class="card">
       <input type="search" id="search" placeholder="Search your entries, like walk or laundry" value="${esc(searchQuery)}" aria-label="Search entries">
+      <div class="filters">
+        <select id="fTag" aria-label="Filter by tag">${opt('', 'All tags', filters.tag)}${I.TAG_NAMES.map(t => opt(t, t, filters.tag)).join('')}</select>
+        <select id="fMood" aria-label="Filter by mood">${opt('', 'Any mood', filters.mood)}${[2, 1, 0, -1, -2].map(m => opt(m, `${MOOD_EMOJI[m]} ${I.moodLabel(m)}`, filters.mood)).join('')}</select>
+        <select id="fRange" aria-label="Filter by date">${opt('all', 'All time', filters.range)}${opt('7', 'Last 7 days', filters.range)}${opt('30', 'Last 30 days', filters.range)}${opt('year', 'This year', filters.range)}</select>
+      </div>
       <p class="muted small" id="matchCount" role="status"></p>
     </div>
     <div id="results"></div>`;
   renderHistoryResults();
 }
 
+function filteredEntries() {
+  const q = searchQuery.trim().toLowerCase();
+  const t = todayKey();
+  const from = filters.range === '7' ? addDays(t, -6) : filters.range === '30' ? addDays(t, -29)
+    : filters.range === 'year' ? t.slice(0, 4) + '-01-01' : '';
+  return entries.filter(e => {
+    if (q && !e.text.toLowerCase().includes(q)) return false;
+    if (from && entryDay(e) < from) return false;
+    if (filters.tag || filters.mood !== '') {
+      const a = I.analyze(e);
+      if (filters.tag && !a.tags.includes(filters.tag)) return false;
+      if (filters.mood !== '' && a.mood !== Number(filters.mood)) return false;
+    }
+    return true;
+  });
+}
+
 function renderHistoryResults() {
   const box = $('#results');
   if (!box) return;
   const q = searchQuery.trim().toLowerCase();
-  const matches = q ? entries.filter(e => e.text.toLowerCase().includes(q)) : entries;
+  const filtering = !!(q || filters.tag || filters.mood !== '' || filters.range !== 'all');
+  const matches = filteredEntries();
   const byDay = {};
   matches.forEach(e => { (byDay[entryDay(e)] = byDay[entryDay(e)] || []).push(e); });
   const days = Object.keys(byDay).sort().reverse();
   const count = $('#matchCount');
-  count.textContent = q ? `${matches.length} match${matches.length === 1 ? '' : 'es'} for "${searchQuery.trim()}"` : '';
-  count.hidden = !q;
+  count.textContent = filtering ? `${matches.length} entr${matches.length === 1 ? 'y' : 'ies'} found${q ? ` for "${searchQuery.trim()}"` : ''}` : '';
+  count.hidden = !filtering;
   box.innerHTML = `${days.length ? days.map(k => {
       const list = byDay[k].sort((a, b) => b.ts.localeCompare(a.ts));
+      const d = I.dayDigest(entriesOn(k), { pins: pinsFor(k) });
       return `<div class="card daygroup">
         <div class="row between">
           <h3>${esc(longDate(k))} <span class="count">· ${list.length}</span></h3>
           <button class="btn link" data-act="openDay" data-day="${k}">Open</button>
         </div>
+        ${d ? `<p class="gist">${MOOD_EMOJI[Math.round(d.mood.avg)]} ${esc(d.summary)}</p>` : ''}
         ${list.map(e => entryHTML(e, q)).join('')}
       </div>`;
-    }).join('') : `<div class="card"><p class="muted center">${q ? 'No entries match that.' : 'Your saved entries will show up here.'}</p></div>`}`;
+    }).join('') : `<div class="card"><p class="muted center">${filtering ? 'No entries match that.' : 'Your saved entries will show up here.'}</p></div>`}`;
+}
+
+// ---------- Insights ----------
+function periodTitle(p) {
+  const s = I.parseKey(p.start), e = I.parseKey(p.end);
+  if (p.kind === 'year') return String(s.getFullYear());
+  if (p.kind === 'month') return s.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const f = (d) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `${f(s)} to ${f(e)}`;
+}
+
+function moodChart(p) {
+  const w = 320, h = 120, padL = 30, padR = 8, padT = 8, padB = 18;
+  const y = (v) => padT + (2 - v) * (h - padT - padB) / 4;
+  const labels = [2, 0, -2].map(v => `<text x="${padL - 4}" y="${y(v) + 4}" class="lbl" text-anchor="end">${MOOD_EMOJI[v]}</text>`).join('');
+  const grid = [2, 1, 0, -1, -2].map(v => `<line x1="${padL}" x2="${w - padR}" y1="${y(v)}" y2="${y(v)}" class="${v === 0 ? 'axis' : 'grid'}"/>`).join('');
+  if (p.kind === 'year') {
+    const bw = (w - padL - padR) / 12;
+    const bars = p.byMonth.map((m, i) => {
+      const x = padL + i * bw;
+      const name = new Date(2000, i, 1).toLocaleDateString(undefined, { month: 'narrow' });
+      if (m.mood == null) return `<text x="${x + bw / 2}" y="${h - 4}" class="lbl" text-anchor="middle">${name}</text>`;
+      const y0 = y(0), y1 = y(m.mood);
+      return `<rect x="${x + 3}" y="${Math.min(y0, y1)}" width="${bw - 6}" height="${Math.max(2, Math.abs(y1 - y0))}" rx="2" class="bar ${moodClass(m.mood)}"><title>${esc(I.moodLabel(m.mood))}, ${m.days} days</title></rect>
+        <text x="${x + bw / 2}" y="${h - 4}" class="lbl" text-anchor="middle">${name}</text>`;
+    }).join('');
+    return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Average mood by month">${grid}${labels}${bars}</svg>`;
+  }
+  const days = [];
+  for (let k = p.start; k <= p.end; k = addDays(k, 1)) days.push(k);
+  const x = (i) => padL + (days.length === 1 ? 0 : i * (w - padL - padR) / (days.length - 1));
+  const pts = days.map((k, i) => p.moodByDay[k] === undefined ? null : [x(i), y(p.moodByDay[k]), p.moodByDay[k]]).filter(Boolean);
+  const roll = days.map((k, i) => p.rolling[k] === undefined ? null : `${x(i).toFixed(1)},${y(p.rolling[k]).toFixed(1)}`).filter(Boolean);
+  const ticks = days.map((k, i) => {
+    const d = I.parseKey(k);
+    const show = p.kind === 'week' || d.getDate() === 1 || d.getDate() % 7 === 1;
+    return show ? `<text x="${x(i)}" y="${h - 4}" class="lbl" text-anchor="middle">${p.kind === 'week' ? d.toLocaleDateString(undefined, { weekday: 'narrow' }) : d.getDate()}</text>` : '';
+  }).join('');
+  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Mood by day${p.kind === 'month' ? ', with 7-day average' : ''}">
+    ${grid}${labels}${ticks}
+    ${p.kind === 'month' && roll.length > 1 ? `<polyline points="${roll.join(' ')}" class="roll"/>` : ''}
+    ${pts.length > 1 ? `<polyline points="${pts.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ')}" class="line"/>` : ''}
+    ${pts.map(q => `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="3.2" class="dot ${moodClass(q[2])}"/>`).join('')}
+  </svg>`;
+}
+
+function tagBars(p) {
+  const tags = p.tags.filter(t => t.tag !== 'Other').slice(0, 8);
+  if (!tags.length) return '<p class="muted small">No tags yet.</p>';
+  const max = tags[0].count;
+  return `<div class="bars">${tags.map(t => `<div class="barrow"><span class="bl">${t.tag}</span>
+    <span class="bt"><span class="bf" style="width:${Math.max(4, Math.round(100 * t.count / max))}%"></span></span><span class="bn">${t.count}</span></div>`).join('')}</div>`;
+}
+
+function habitsHTML(p) {
+  const total = p.kind === 'week' ? 7 : p.totalDays;
+  const list = p.habits.filter(h => h.tag !== 'Feelings').slice(0, 6);
+  if (!list.length) return '';
+  if (p.kind !== 'week') {
+    return `<ul class="habits">${list.map(h => `<li><b>${h.tag}</b> on ${h.days} of ${total} days</li>`).join('')}</ul>`;
+  }
+  const days = [];
+  for (let k = p.start; k <= p.end; k = addDays(k, 1)) days.push(k);
+  const has = (k, tag) => { const d = p.days.find(x => x.day === k); return d && d.tags.some(t => t.tag === tag); };
+  return `<ul class="habits">${list.map(h => `<li><b>${h.tag}</b> ${h.days} of 7 days
+    <span class="dots" aria-hidden="true">${days.map(k => `<i class="${has(k, h.tag) ? 'on' : ''}"></i>`).join('')}</span></li>`).join('')}</ul>`;
+}
+
+function heatHTML(p) {
+  if (!p.entries) return '';
+  const names = [0, 1, 2, 3, 4, 5, 6].map(i => new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'short' })); // 1 Jan 2024 was a Monday
+  const max = Math.max(1, ...p.heat.flat().map(c => c.n));
+  return `<table class="heat" aria-label="When you journal, and your mood then">
+    <tr><th></th>${p.slots.map(s => `<th>${s}</th>`).join('')}</tr>
+    ${p.heat.map((row, i) => `<tr><th>${names[i]}</th>${row.map(c => c.n
+      ? `<td class="${moodClass(c.mood)}" style="opacity:${(0.35 + 0.65 * c.n / max).toFixed(2)}" title="${c.n} entr${c.n === 1 ? 'y' : 'ies'}, mood ${esc(I.moodLabel(c.mood))}">${c.n}</td>`
+      : '<td></td>').join('')}</tr>`).join('')}
+  </table>
+  <p class="muted small">Night is before 6 AM, Early 6 to 9, Morn 9 to noon, Aftn noon to 5, Eve 5 to 9, Late after 9. Numbers are entries; color is the mood at that time.</p>`;
+}
+
+function renderInsights() {
+  $('#title').textContent = 'Insights';
+  const p = I.periodDigest(entries, insightsKind, insightsAnchor, { weekStart: weekStart(), pins: meta.pins || {} });
+  const atEnd = p.end >= todayKey();
+  const seg = (k, label) => `<button class="seg${insightsKind === k ? ' on' : ''}" data-act="insKind" data-kind="${k}" aria-pressed="${insightsKind === k}">${label}</button>`;
+  app.innerHTML = `
+    ${backupBanner()}
+    <div class="segs" role="group" aria-label="Period">${seg('week', 'Week')}${seg('month', 'Month')}${seg('year', 'Year')}</div>
+    <div class="card">
+      <div class="row between day-nav">
+        <button class="iconbtn" data-act="insPrev" aria-label="Previous ${insightsKind}">&#8249;</button>
+        <h2>${esc(periodTitle(p))}</h2>
+        <button class="iconbtn" data-act="insNext" aria-label="Next ${insightsKind}" ${atEnd ? 'disabled' : ''}>&#8250;</button>
+      </div>
+      ${p.days.length ? `
+        <div class="row between"><h3 class="sub">This ${insightsKind} in 3 lines</h3><span class="source">On-device</span></div>
+        <div class="summary">${p.summary.map(l => `<p>${esc(l)}</p>`).join('')}</div>
+        <div class="row end"><button class="btn link" data-act="copyClaude" data-kind="${insightsKind}" data-day="${p.start}">Copy for Claude</button></div>`
+      : `<p class="muted center empty">No entries in this ${insightsKind}${atEnd ? ' yet. Talk to Daily Voice a few times and come back.' : '.'}</p>`}
+    </div>
+    ${p.days.length ? `
+    <div class="card"><h2>Mood</h2>${moodChart(p)}
+      ${p.kind === 'month' ? '<p class="muted small">Dots are days; the soft line is the 7-day average.</p>' : ''}</div>
+    ${p.topItems.length ? `<div class="card"><h2>Top things</h2><ol class="top3">${p.topItems.map(t => `<li><b>${esc(t.text)}</b>${t.n > 1 ? ` <span class="muted small">${t.n} times</span>` : ''}</li>`).join('')}</ol></div>` : ''}
+    <div class="card"><h2>What you talked about</h2>${tagBars(p)}</div>
+    <div class="card"><h2>Habits</h2>${habitsHTML(p) || '<p class="muted small">Nothing regular yet.</p>'}</div>
+    ${p.kind !== 'year' ? `<div class="card"><h2>When you journal</h2>${heatHTML(p)}</div>` : `
+    <div class="card"><h2>Month by month</h2><ul class="habits">${p.byMonth.filter(m => m.days).map(m => `<li><b>${new Date(2000, m.month, 1).toLocaleDateString(undefined, { month: 'long' })}</b> ${m.days} days, mood ${esc(I.moodLabel(m.mood))}${m.top ? `, mostly ${esc(m.top.tag.toLowerCase())}` : ''}</li>`).join('')}</ul></div>`}
+    ` : ''}`;
 }
 
 function renderSettings() {
@@ -644,8 +875,21 @@ function renderSettings() {
       </div>
       <p class="muted small">A backup file holds all your entries. Save it to Files or iCloud Drive so you can restore it on a new phone. Restoring adds the entries from the file and never removes what's already here.
         ${meta.lastBackup ? `Last backup: ${esc(new Date(meta.lastBackup).toLocaleDateString())}.` : 'No backup saved yet.'}
-        CSV is for Excel or Python analysis.</p>
+        CSV is for Excel or Python analysis, with tags, mood and things done in their own columns.</p>
+      <p class="muted small" id="persistNote">${storageNote()}</p>
       <input type="file" id="restoreFile" accept="application/json,.json" hidden>
+    </div>
+
+    <div class="card">
+      <h2>Insights</h2>
+      <p class="muted small">Tags, mood and summaries are worked out on this phone from what you say. Nothing is sent anywhere.</p>
+      <div class="row">
+        <span>Weeks start on</span>
+        <div class="segs inline" role="group" aria-label="Week starts on">
+          <button class="seg${weekStart() === 1 ? ' on' : ''}" data-act="setWeekStart" data-v="1" aria-pressed="${weekStart() === 1}">Monday</button>
+          <button class="seg${weekStart() === 0 ? ' on' : ''}" data-act="setWeekStart" data-v="0" aria-pressed="${weekStart() === 0}">Sunday</button>
+        </div>
+      </div>
     </div>
 
     <div class="card">
@@ -671,7 +915,7 @@ function renderSettings() {
              <button class="btn danger" data-act="doWipe">Yes, delete all</button></div>`
         : '<button class="btn danger" data-act="askWipe">Delete all entries</button>'}
     </div>
-    <p class="muted small center">Daily Voice v1</p>`;
+    <p class="muted small center">Daily Voice v2</p>`;
 }
 
 // ---------- Events ----------
@@ -740,11 +984,81 @@ document.addEventListener('click', (ev) => {
       confirmDeleteId = null; render();
       break;
     case 'doDelete':
+      lastDeleted = entries.find(e => e.id === id) || null;
       entries = entries.filter(e => e.id !== id);
       saveEntries();
       confirmDeleteId = null;
-      toast('Deleted');
+      toast('Deleted', lastDeleted ? { label: 'Undo', act: 'undoDelete' } : null);
       render();
+      break;
+    case 'undoDelete':
+      if (lastDeleted && !entries.some(e => e.id === lastDeleted.id)) {
+        entries.push(lastDeleted);
+        saveEntries();
+        toast('Entry is back');
+        render();
+      }
+      lastDeleted = null;
+      break;
+    case 'editTags':
+      tagEditId = tagEditId === id ? null : id; editingId = null; confirmDeleteId = null; render();
+      break;
+    case 'doneTags':
+      tagEditId = null; render();
+      break;
+    case 'toggleTag': {
+      const e = entries.find(x => x.id === id);
+      if (!e) break;
+      const cur = I.analyze(e).tags.filter(t => t !== 'Other' || b.dataset.tag === 'Other');
+      const tag = b.dataset.tag;
+      let next = cur.includes(tag) ? cur.filter(t => t !== tag) : cur.filter(t => t !== 'Other').concat(tag);
+      if (tag === 'Other' && !cur.includes('Other')) next = ['Other'];
+      if (!next.length) { toast('An entry needs at least one tag.'); break; }
+      e.tags = I.TAG_NAMES.filter(t => next.includes(t));
+      saveEntries(); render();
+      break;
+    }
+    case 'setMood': {
+      const e = entries.find(x => x.id === id);
+      if (!e) break;
+      e.mood = Number(b.dataset.mood);
+      saveEntries(); render();
+      break;
+    }
+    case 'resetTags': {
+      const e = entries.find(x => x.id === id);
+      if (!e) break;
+      delete e.tags; delete e.mood;
+      saveEntries(); toast('Back to automatic tags and mood'); render();
+      break;
+    }
+    case 'pin': {
+      const day = b.dataset.day, item = b.dataset.item;
+      meta.pins = meta.pins || {};
+      const list = meta.pins[day] || [];
+      if (list.includes(item)) meta.pins[day] = list.filter(x => x !== item);
+      else if (list.length >= 3) { toast('You already pinned 3. Unpin one first.'); break; }
+      else meta.pins[day] = list.concat(item);
+      if (!meta.pins[day].length) delete meta.pins[day];
+      saveMeta(); render();
+      break;
+    }
+    case 'copyClaude':
+      copyForClaude(b.dataset.kind, b.dataset.day);
+      break;
+    case 'insKind':
+      insightsKind = b.dataset.kind; renderInsights();
+      break;
+    case 'insPrev':
+      insightsAnchor = I.shiftPeriod(insightsKind, I.periodRange(insightsKind, insightsAnchor, weekStart()).start, -1); renderInsights();
+      break;
+    case 'insNext': {
+      const next = I.shiftPeriod(insightsKind, I.periodRange(insightsKind, insightsAnchor, weekStart()).start, 1);
+      insightsAnchor = next > todayKey() ? todayKey() : next; renderInsights();
+      break;
+    }
+    case 'setWeekStart':
+      meta.weekStart = Number(b.dataset.v); saveMeta(); renderSettings();
       break;
     case 'backup':
       saveBackup();
@@ -764,6 +1078,8 @@ document.addEventListener('click', (ev) => {
       break;
     case 'doWipe':
       entries = [];
+      delete meta.pins;
+      saveMeta();
       saveEntries();
       setDraft('');
       confirmWipe = false;
@@ -788,6 +1104,9 @@ document.addEventListener('input', (ev) => {
 
 document.addEventListener('change', (ev) => {
   if (ev.target.id === 'restoreFile') onRestoreFile(ev);
+  else if (ev.target.id === 'fTag') { filters.tag = ev.target.value; renderHistoryResults(); }
+  else if (ev.target.id === 'fMood') { filters.mood = ev.target.value; renderHistoryResults(); }
+  else if (ev.target.id === 'fRange') { filters.range = ev.target.value; renderHistoryResults(); }
 });
 
 // Stop the mic if the app goes to the background. When it comes back on a new day,
@@ -807,8 +1126,39 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', checkNewDay);
 setInterval(checkNewDay, 60000);
 
+// ---------- Copy for Claude ----------
+async function copyForClaude(kind, day) {
+  const text = I.claudePrompt(kind, entries, day, { weekStart: weekStart(), pins: meta.pins || {} });
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Copied. Paste it into Claude.');
+  } catch (e) {
+    // Older iPhones can refuse the clipboard; the share sheet still works.
+    try { await navigator.share({ text }); } catch (err) { toast("Couldn't copy on this phone."); }
+  }
+}
+
+// ---------- Keep the journal from being cleared ----------
+// Safari can clear website data that isn't used for a while. Asking for persistent storage lowers that risk.
+let persisted = null;
+async function askPersist() {
+  try {
+    if (!navigator.storage || !navigator.storage.persist) return;
+    persisted = await navigator.storage.persisted();
+    if (!persisted && entries.length) persisted = await navigator.storage.persist();
+    const n = $('#persistNote');
+    if (n) n.textContent = storageNote();
+  } catch (e) { /* not supported: backups still protect you */ }
+}
+function storageNote() {
+  if (persisted === true) return 'This phone is keeping your journal as persistent storage.';
+  if (persisted === false) return "Safari hasn't marked this journal as persistent yet. Adding the app to your home screen and saving backups keeps it safe.";
+  return '';
+}
+
 // ---------- Start ----------
 setTab('today');
+askPersist();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

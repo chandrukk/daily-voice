@@ -1,0 +1,522 @@
+/* Daily Voice insights engine.
+ * Works out tags, mood and "things done" from what you said, and builds day, week,
+ * month and year digests. Pure functions only: no storage, no DOM, no network.
+ * Runs in the browser (window.Insights) and in Node for tests (module.exports).
+ */
+(function (root) {
+  'use strict';
+
+  // ---------- Tags ----------
+  // Order matters only for display. Each tag is a list of word patterns (matched on word boundaries).
+  const TAGS = [
+    { name: 'Work', words: ['work\\w*', 'job', 'office', 'meeting\\w*', 'boss', 'manager', 'client\\w*', 'project\\w*', 'deadline\\w*',
+      'e-?mails?', 'report\\w*', 'presentation\\w*', 'team', 'colleague\\w*', 'co-?workers?', 'stand-?up', 'deploy\\w*', 'cod(e|ed|ing)',
+      'interview\\w*', 'slack', 'jira', 'sprint', 'deck', 'spreadsheet\\w*', 'stakeholder\\w*', 'release\\w*', 'customer\\w*', 'shift'] },
+    { name: 'Chores', words: ['dish\\w*', 'dishwasher', 'laundry', 'clean\\w*', 'vacuum\\w*', 'trash', 'garbage', 'recycling', 'mow\\w*',
+      'tid(y|ied|ying)', 'chores?', 'mopp?\\w*', 'iron(ed|ing)', 'fold(ed|ing)', 'bathroom', 'yard', 'garden\\w*', 'sweep\\w*', 'swept',
+      'dust(ed|ing)', 'bed ?sheets', 'organi[sz]\\w*', 'declutter\\w*'] },
+    { name: 'Family', words: ['kids?', 'son', 'daughter', 'wife', 'husband', 'mom', 'mum', 'dad', 'mother', 'father', 'family', 'parents?',
+      'bus stop', 'school', 'baby', 'brother', 'sister', 'grand\\w*', 'children', 'child', 'spouse', 'partner', 'in-?laws?', 'toddler'] },
+    { name: 'Exercise', words: ['walk\\w*', 'run', 'ran', 'running', 'jog\\w*', 'gym', 'work ?out', 'workout\\w*', 'yoga', 'swim\\w*', 'swam',
+      'bike', 'biked', 'biking', 'cycl\\w*', 'hik\\w*', 'steps', 'exercis\\w*', 'stretch\\w*', 'lift(ed|ing)? weights', 'pilates',
+      'tennis', 'pickleball', 'cricket', 'soccer', 'football', 'basketball', 'badminton', 'treadmill', 'push-?ups'] },
+    { name: 'Health', words: ['doctor', 'sick', 'headache', 'medicine', 'meds', 'dentist', 'pain', 'fever', 'cold', 'flu', 'clinic',
+      'hospital', 'therapy', 'therapist', 'blood pressure', 'vitamins?', 'injur\\w*', 'checkup', 'check-up', 'back pain', 'allerg\\w*'] },
+    { name: 'Social', words: ['friends?', 'party', 'parties', 'met up', 'meet ?up', 'hang(ing)? out', 'hung out', 'neighbou?rs?', 'guests?',
+      'visitors?', 'catch(ing)? up', 'caught up', 'birthday', 'wedding', 'game night', 'get-?together'] },
+    { name: 'Food', words: ['breakfast', 'lunch', 'dinner', 'cook\\w*', 'ate', 'eat\\w*', 'meals?', 'recipe\\w*', 'coffee', 'tea', 'restaurant\\w*',
+      'snack\\w*', 'bak(e|ed|ing)', 'pizza', 'salad', 'takeout', 'take-?away'] },
+    { name: 'Errands', words: ['groceries', 'grocery', 'store', 'shopping', 'shop', 'bank', 'post office', 'pharmacy', 'gas', 'car wash',
+      'bought', 'buy\\w*', 'picked up', 'pick up', 'appointment\\w*', 'bills?', 'paid', 'pay', 'dmv', 'returned', 'costco', 'target', 'amazon',
+      'mail(ed)?', 'package\\w*', 'oil change', 'haircut'] },
+    { name: 'Learning', words: ['read', 'reading', 'book\\w*', 'course\\w*', 'learn\\w*', 'stud(y|ied|ying)', 'class\\w*', 'podcast\\w*',
+      'tutorial\\w*', 'practi[cs]\\w*', 'lecture\\w*', 'certification\\w*', 'homework', 'lesson\\w*', 'article\\w*'] },
+    { name: 'Rest', words: ['relax\\w*', 'nap\\w*', 'sleep\\w*', 'slept', 'tv', 'movie\\w*', 'netflix', 'rest(ed|ing)?', 'chill\\w*',
+      'vacation', 'holiday', 'day off', 'lazy', 'video games?', 'gaming', 'meditat\\w*', 'bath'] },
+    { name: 'Feelings', words: ['feel\\w*', 'felt', 'mood', 'happy', 'sad', 'stress\\w*', 'anxious', 'anxiety', 'grateful', 'thankful',
+      'angry', 'upset', 'frustrat\\w*', 'lonely', 'excited', 'worried', 'overwhelm\\w*', 'proud', 'calm', 'motivated', 'emotional', 'cry\\w*', 'cried'] }
+  ];
+  const TAG_NAMES = TAGS.map(t => t.name).concat('Other');
+  const TAG_RE = TAGS.map(t => ({ name: t.name, re: new RegExp('\\b(' + t.words.join('|') + ')\\b', 'i') }));
+
+  function autoTags(text) {
+    const t = String(text || '');
+    const out = TAG_RE.filter(x => x.re.test(t)).map(x => x.name);
+    return out.length ? out : ['Other'];
+  }
+
+  // ---------- Mood ----------
+  // Word weights: positive above zero, negative below. Phrases are checked before single words.
+  const MOOD_PHRASES = [
+    ['hard day', -1.5], ['tough day', -1.5], ['long day', -1], ['rough day', -2], ['bad day', -2], ['good day', 1.5], ['great day', 2],
+    ['fell asleep', 0], ['not much', 0], ['no energy', -1.5], ['fed up', -1.5], ['burned out', -2], ['burnt out', -2],
+    ['on top of', 1], ['in a good mood', 2], ['in a bad mood', -2], ['went well', 1.5], ['did not go well', -1.5], ["didn't go well", -1.5],
+    ['so so', 0], ['so-so', 0], ['could be better', -1], ['looking forward', 1], ['peace of mind', 1.5], ['under the weather', -1.5]
+  ];
+  const MOOD_WORDS = {
+    // strong positive
+    amazing: 2, awesome: 2, fantastic: 2, wonderful: 2, excellent: 2, great: 2, brilliant: 2, thrilled: 2, love: 2, loved: 2,
+    ecstatic: 2, joyful: 2, best: 2, incredible: 2, blessed: 2,
+    // mild positive
+    good: 1, nice: 1, happy: 1.5, glad: 1, fun: 1, enjoyed: 1.5, enjoy: 1, relaxed: 1, relaxing: 1, calm: 1, productive: 1.5,
+    proud: 1.5, grateful: 1.5, thankful: 1.5, excited: 1.5, energized: 1.5, motivated: 1, accomplished: 1.5, pleasant: 1,
+    peaceful: 1, refreshed: 1, satisfied: 1, fine: 0.5, okay: 0.3, ok: 0.3, better: 0.8, smooth: 1, finally: 0.5, cheerful: 1.5,
+    beautiful: 1, lovely: 1.5, rewarding: 1.5, content: 1, rested: 1, laughed: 1, win: 1, won: 1,
+    // mild negative
+    tired: -1, bored: -1, boring: -1, meh: -0.8, busy: -0.3, hectic: -1, annoyed: -1, annoying: -1, worried: -1, nervous: -1,
+    stressed: -1.5, stress: -1.2, stressful: -1.5, anxious: -1.5, frustrated: -1.5, frustrating: -1.5, sad: -1.5, lonely: -1.5,
+    upset: -1.5, sick: -1, headache: -1, hard: -0.8, difficult: -1, tough: -1, slow: -0.5, late: -0.3, rushed: -0.8, bad: -1.2,
+    disappointed: -1.5, disappointing: -1.5, overwhelmed: -1.5, struggled: -1, struggle: -1, sore: -0.5, pain: -1, problem: -0.5,
+    problems: -0.7, issue: -0.4, issues: -0.6, angry: -1.5, mad: -1.2, cranky: -1, grumpy: -1, unproductive: -1.2, drained: -1.5,
+    // strong negative
+    terrible: -2, awful: -2, horrible: -2, exhausted: -1.8, miserable: -2, worst: -2, hate: -2, hated: -2, depressed: -2,
+    furious: -2, devastated: -2, crying: -1.5, cried: -1.5, disaster: -2, nightmare: -2
+  };
+  const NEGATORS = new Set(['not', 'no', 'never', "didn't", 'didnt', "wasn't", 'wasnt', "isn't", 'isnt', "don't", 'dont', "doesn't",
+    "won't", "couldn't", "haven't", "hasn't", 'hardly', 'without', 'nothing', "aren't", "weren't"]);
+  const BOOSTERS = { very: 1.5, so: 1.4, really: 1.4, super: 1.5, extremely: 1.7, totally: 1.4, incredibly: 1.6, quite: 1.2, pretty: 1.1, too: 1.2 };
+  const MOOD_LABELS = { '-2': 'Rough', '-1': 'Low', '0': 'Okay', '1': 'Good', '2': 'Great' };
+
+  function words(text) {
+    return String(text || '').toLowerCase().replace(/[’]/g, "'").match(/[a-z']+/g) || [];
+  }
+
+  // Raw sentiment sum for some text. Exposed for tests.
+  function moodRaw(text) {
+    let t = ' ' + String(text || '').toLowerCase().replace(/[’]/g, "'").replace(/[^a-z' ]+/g, ' ') + ' ';
+    let sum = 0;
+    // Phrases first, then blank them out so their words aren't counted twice.
+    for (const [p, w] of MOOD_PHRASES) {
+      const re = new RegExp(' ' + p.replace(/ /g, ' +') + ' ', 'g');
+      t = t.replace(re, (m) => {
+        // A negator just before the phrase flips it.
+        sum += w;
+        return ' # ';
+      });
+    }
+    const ws = t.split(/\s+/).filter(Boolean);
+    for (let i = 0; i < ws.length; i++) {
+      const w = MOOD_WORDS[ws[i]];
+      if (w === undefined) continue;
+      let v = w;
+      let boost = 1;
+      let negated = false;
+      for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
+        const p = ws[j];
+        if (p === '#' || MOOD_WORDS[p] !== undefined) break;
+        if (NEGATORS.has(p)) { negated = true; break; }
+        if (BOOSTERS[p] && j === i - 1) boost = BOOSTERS[p];
+      }
+      v *= boost;
+      if (negated) v = -v * 0.5; // "not bad" is mildly fine, "not great" is mildly low
+      sum += v;
+    }
+    return sum;
+  }
+
+  function moodScore(text) {
+    const s = moodRaw(text);
+    if (s >= 2.5) return 2;
+    if (s >= 0.9) return 1;
+    if (s <= -2.5) return -2;
+    if (s <= -0.9) return -1;
+    return 0;
+  }
+  const moodLabel = (score) => MOOD_LABELS[String(Math.max(-2, Math.min(2, Math.round(score))))];
+
+  // ---------- Things done ----------
+  const VERBS = ['did', 'done', 'finished', 'completed', 'went', 'called', 'cleaned', 'cooked', 'made', 'fixed', 'sent', 'met', 'bought',
+    'walked', 'ran', 'paid', 'took', 'dropped', 'picked', 'washed', 'folded', 'wrote', 'read', 'watched', 'played', 'visited',
+    'attended', 'submitted', 'shipped', 'helped', 'booked', 'ordered', 'emptied', 'vacuumed', 'mowed', 'prepared', 'drove',
+    'started', 'organized', 'organised', 'packed', 'unpacked', 'replied', 'emailed', 'texted', 'baked', 'planned', 'presented',
+    'delivered', 'launched', 'reviewed', 'built', 'learned', 'learnt', 'practiced', 'practised', 'swam', 'biked', 'hiked', 'jogged',
+    'cleared', 'tidied', 'ironed', 'mopped', 'returned', 'renewed', 'scheduled', 'got', 'gave', 'fed', 'bathed', 'dressed', 'taught',
+    'studied', 'wrapped', 'closed', 'solved', 'updated', 'migrated', 'deployed', 'interviewed', 'hosted', 'joined', 'signed', 'filed',
+    'repaired', 'painted', 'planted', 'watered', 'sorted', 'answered', 'handled', 'managed', 'ate', 'had', 'spent', 'worked', 'chatted',
+    'celebrated', 'meditated', 'stretched', 'lifted', 'shopped', 'mailed', 'posted', 'uploaded', 'designed', 'drafted', 'tested'];
+  const VERB_SET = new Set(VERBS);
+  const LEAD = new Set(['i', 'we', 'so', 'then', 'also', 'just', 'finally', 'and', 'after', 'that', 'later', 'today', 'tonight',
+    'this', 'morning', 'evening', 'afternoon', 'night', 'first', 'next', 'actually', 'quickly', 'oh', 'um', 'uh', 'well', 'yeah',
+    'already', 'me', 'my', 'wife', 'husband', 'both', 'all', 'of', 'us', 'in', 'the', 'at', 'around', 'early', 'eventually']);
+  const PRONOUN_START = /^(it|this|that|he|she|they|there|which|who|but|because|though|although|while|when|if|was|is|felt|feel)\b/i;
+  const HAD_OK = /^had (a |an |my |our |the )?(meeting|call|lunch|dinner|breakfast|chat|catch-?up|session|appointment|interview|class|workout|game|party|date|review|1:1|one on one)/i;
+  const IMPORTANT = /\b(finally|big|important|proud|huge|major|first time|milestone|launched|shipped|promotion|promoted|deadline|interview|presentation|finished|completed|birthday|anniversary)\b/i;
+
+  const capFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const itemKey = (s) => words(s).filter(w => !['the', 'a', 'an', 'my', 'our', 'some', 'to', 'for'].includes(w)).slice(0, 4).join(' ');
+
+  const TAIL = new Set(['at', 'to', 'the', 'a', 'an', 'with', 'for', 'of', 'and', 'in', 'on', 'my', 'our', 'from', 'by', 'about', 'around', 'like', 'so', 'just', 'um', 'uh']);
+  function trimTail(ws) {
+    ws = ws.slice();
+    while (ws.length > 1 && TAIL.has(ws[ws.length - 1].toLowerCase().replace(/[^a-z]/g, ''))) ws.pop();
+    return ws.join(' ').replace(/[,\s]+$/, '');
+  }
+
+  const DETERMINERS = new Set(['the', 'a', 'an', 'my', 'our', 'some', 'his', 'her', 'their', 'all', 'two', 'three']);
+  // "called mom" and "called mom again later" are the same thing.
+  function isDup(k, seen) {
+    if (seen.has(k)) return true;
+    for (const s of seen) {
+      if (s.split(' ').length >= 2 && (k.startsWith(s + ' ') || s.startsWith(k + ' '))) return true;
+    }
+    return false;
+  }
+
+  function clauses(text) {
+    return String(text || '')
+      .replace(/[’]/g, "'")
+      .split(/[.!?;\n]+|:(?!\d)|,\s*|\s+(?:and then|and also|and|then|after that|plus|but)\s+/i)
+      .map(s => s.trim())
+      .filter(Boolean);
+  }
+
+  function thingsDone(text) {
+    const out = [];
+    const seen = new Set();
+    let lastVerb = null;
+    const sentences = String(text || '').replace(/[’]/g, "'").split(/[.!?;\n]+|:(?!\d)/);
+    for (const sentence of sentences) {
+    lastVerb = null; // never carry a verb across sentences
+    for (const c of clauses(sentence)) {
+      const ws = c.split(/\s+/);
+      let i = 0;
+      while (i < ws.length && LEAD.has(ws[i].toLowerCase().replace(/[^a-z']/g, '')) && !VERB_SET.has(ws[i].toLowerCase())) i++;
+      const first = (ws[i] || '').toLowerCase().replace(/[^a-z']/g, '');
+      let item = null;
+      if (VERB_SET.has(first)) {
+        const rest = ws.slice(i);
+        const phrase = trimTail(rest.slice(0, 8));
+        if (first === 'had' && !HAD_OK.test(phrase)) { lastVerb = null; continue; }
+        if (first === 'got' && /^got (up|home|back|tired|sick|a bit|so|very|really)\b/i.test(phrase)) { lastVerb = null; continue; }
+        if (rest.length < 2 && !['ran', 'swam', 'jogged', 'biked', 'hiked', 'meditated', 'stretched', 'shopped', 'worked'].includes(first)) {
+          lastVerb = null; continue;
+        }
+        item = phrase;
+        lastVerb = rest[0];
+      } else if (lastVerb && i === 0 && ws.length <= 4 && !PRONOUN_START.test(c) && !/\b(was|is|were|felt|feel)\b/i.test(c) &&
+        ((ws.length === 1 && MOOD_WORDS[ws[0].toLowerCase()] === undefined) || DETERMINERS.has(ws[0].toLowerCase()))) {
+        // "did the dishwasher and laundry" -> "Did laundry"
+        item = lastVerb + ' ' + trimTail(ws);
+      } else {
+        lastVerb = null;
+      }
+      if (!item) continue;
+      item = capFirst(item.replace(/\s+/g, ' ').trim());
+      const k = itemKey(item);
+      if (!k || isDup(k, seen)) continue;
+      seen.add(k);
+      out.push(item);
+    }
+    }
+    return out;
+  }
+
+  // ---------- Entries ----------
+  // An entry may carry the user's own choices: e.tags (array) and e.mood (-2..2). Those win.
+  const memo = new Map();
+  function analyze(e) {
+    const key = e.id + '|' + e.text;
+    let a = memo.get(key);
+    if (!a) {
+      a = { autoTags: autoTags(e.text), autoMood: moodScore(e.text), raw: moodRaw(e.text), items: thingsDone(e.text) };
+      memo.set(key, a);
+      if (memo.size > 20000) memo.clear();
+    }
+    const tags = Array.isArray(e.tags) && e.tags.length ? e.tags.slice() : a.autoTags;
+    const mood = typeof e.mood === 'number' ? e.mood : a.autoMood;
+    return {
+      tags, mood, moodLabel: moodLabel(mood), items: a.items, raw: a.raw,
+      tagsManual: Array.isArray(e.tags) && e.tags.length > 0, moodManual: typeof e.mood === 'number',
+      words: (String(e.text).match(/\S+/g) || []).length
+    };
+  }
+
+  // ---------- Dates ----------
+  function dateKey(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function parseKey(k) { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); }
+  function addDays(k, n) { const d = parseKey(k); d.setDate(d.getDate() + n); return dateKey(d); }
+  const dayOf = (e) => dateKey(new Date(e.ts));
+
+  // ---------- Day digest ----------
+  function listJoin(a) {
+    if (a.length <= 1) return a.join('');
+    return a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+  }
+  const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+
+  // Pick the top 3 of a day. pins: item texts the user chose; they come first.
+  function topThree(dayEntries, pins) {
+    const cands = new Map();
+    const sorted = dayEntries.slice().sort((a, b) => a.ts.localeCompare(b.ts));
+    sorted.forEach(e => {
+      const a = analyze(e);
+      const clauseList = clauses(e.text);
+      a.items.forEach(item => {
+        const k = itemKey(item);
+        const clause = clauseList.find(c => itemKey(c).includes(k.split(' ')[1] || k)) || item;
+        let score = 1;
+        const why = [];
+        if (IMPORTANT.test(item) || IMPORTANT.test(clause)) { score += 1.5; why.push('you called it out'); }
+        if (Math.abs(a.mood) >= 1) { score += 0.5 * Math.abs(a.mood); why.push(a.mood > 0 ? 'felt good' : 'weighed on you'); }
+        score += Math.min(1, a.words / 60);
+        const prev = cands.get(k);
+        if (prev) { prev.score += 1; prev.times++; if (!prev.why.includes('came up more than once')) prev.why.push('came up more than once'); }
+        else cands.set(k, { text: item, score, why, times: 1, ts: e.ts, tags: a.tags });
+      });
+    });
+    let list = [...cands.values()].sort((x, y) => y.score - x.score || x.ts.localeCompare(y.ts));
+    const pinned = (pins || []).map(p => ({ text: p, why: ['you pinned it'], pinned: true }));
+    const pinKeys = new Set(pinned.map(p => itemKey(p.text)));
+    list = pinned.concat(list.filter(c => !pinKeys.has(itemKey(c.text))));
+    // Not enough actions: fall back to the most emotional moments.
+    if (list.length < 3) {
+      const moments = sorted.map(e => ({ e, a: analyze(e) }))
+        .filter(x => Math.abs(x.a.raw) >= 1.5)
+        .sort((x, y) => Math.abs(y.a.raw) - Math.abs(x.a.raw))
+        .map(x => {
+          const c = clauses(x.e.text).sort((p, q) => Math.abs(moodRaw(q)) - Math.abs(moodRaw(p)))[0] || x.e.text;
+          return { text: capFirst(c.split(/\s+/).slice(0, 10).join(' ')), why: [x.a.mood > 0 ? 'a high point' : 'a low point'] };
+        });
+      const have = new Set(list.map(c => itemKey(c.text)));
+      for (const m of moments) {
+        if (list.length >= 3) break;
+        if (!have.has(itemKey(m.text))) { list.push(m); have.add(itemKey(m.text)); }
+      }
+    }
+    return list.slice(0, 3).map(c => ({ text: c.text, why: (c.why || []).slice(0, 2).join(', ') || 'one of the main things you did', pinned: !!c.pinned }));
+  }
+
+  function countTags(list) {
+    const counts = {};
+    list.forEach(e => analyze(e).tags.forEach(t => { counts[t] = (counts[t] || 0) + 1; }));
+    return Object.entries(counts).map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || TAG_NAMES.indexOf(a.tag) - TAG_NAMES.indexOf(b.tag));
+  }
+
+  function moodArcText(series) {
+    if (!series.length) return '';
+    if (series.length === 1) return `Mood: ${lower(moodLabel(series[0]))}.`;
+    const start = series[0], end = series[series.length - 1];
+    const avg = series.reduce((s, v) => s + v, 0) / series.length;
+    if (start === end && series.every(v => v === start)) return `Mood stayed ${lower(moodLabel(start))} all day.`;
+    if (start === end) return `Mood went up and down but ended ${lower(moodLabel(end))}.`;
+    const dir = end > start ? 'and picked up to' : 'and slipped to';
+    return `Mood started ${lower(moodLabel(start))} ${dir} ${lower(moodLabel(end))}${Math.abs(avg) >= 0.5 ? ` (mostly ${lower(moodLabel(avg))})` : ''}.`;
+  }
+
+  function dayDigest(dayEntries, opts) {
+    opts = opts || {};
+    const list = dayEntries.slice().sort((a, b) => a.ts.localeCompare(b.ts));
+    if (!list.length) return null;
+    const analyzed = list.map(e => analyze(e));
+    const tags = countTags(list).filter(t => t.tag !== 'Other' || list.length === 1);
+    const series = analyzed.map(a => a.mood);
+    const avg = series.reduce((s, v) => s + v, 0) / series.length;
+    const wordsTotal = analyzed.reduce((s, a) => s + a.words, 0);
+    const top3 = topThree(list, opts.pins);
+    const items = [];
+    const seen = new Set();
+    analyzed.forEach(a => a.items.forEach(i => { const k = itemKey(i); if (!seen.has(k)) { seen.add(k); items.push(i); } }));
+
+    // Crisp summary, built from the pieces above.
+    const size = list.length >= 6 || wordsTotal >= 250 ? 'A full day' : list.length >= 3 ? 'A steady day' : 'A quiet day';
+    const themeTags = tags.filter(t => !['Other', 'Feelings'].includes(t.tag)).slice(0, 3).map(t => t.tag.toLowerCase());
+    const s1 = themeTags.length ? `${size}, mostly ${listJoin(themeTags)}.` : `${size}.`;
+    const s2 = moodArcText(series);
+    const s3 = top3.length ? `Main things: ${listJoin(top3.map(t => lower(t.text)))}.` : '';
+    return {
+      day: dayOf(list[0]), count: list.length, words: wordsTotal,
+      first: list[0].ts, last: list[list.length - 1].ts,
+      tags, mood: { avg, start: series[0], end: series[series.length - 1], series },
+      items, top3, summary: [s1, s2, s3].filter(Boolean).join(' '),
+      enough: list.length >= 2
+    };
+  }
+
+  // ---------- Periods (week, month, year) ----------
+  function periodRange(kind, anchorKey, weekStart) {
+    const d = parseKey(anchorKey);
+    if (kind === 'week') {
+      const ws = weekStart === 0 ? 0 : 1; // 1 = Monday
+      const diff = (d.getDay() - ws + 7) % 7;
+      const start = addDays(anchorKey, -diff);
+      return { start, end: addDays(start, 6) };
+    }
+    if (kind === 'month') {
+      const start = dateKey(new Date(d.getFullYear(), d.getMonth(), 1));
+      const end = dateKey(new Date(d.getFullYear(), d.getMonth() + 1, 0));
+      return { start, end };
+    }
+    return { start: `${d.getFullYear()}-01-01`, end: `${d.getFullYear()}-12-31` };
+  }
+  function shiftPeriod(kind, anchorKey, n) {
+    const d = parseKey(anchorKey);
+    if (kind === 'week') return addDays(anchorKey, 7 * n);
+    if (kind === 'month') return dateKey(new Date(d.getFullYear(), d.getMonth() + n, 1));
+    return dateKey(new Date(d.getFullYear() + n, 0, 1));
+  }
+  function daysIn(start, end) {
+    const out = [];
+    for (let k = start; k <= end; k = addDays(k, 1)) out.push(k);
+    return out;
+  }
+
+  const SLOTS = [
+    { name: 'Night', from: 0, to: 6 }, { name: 'Early', from: 6, to: 9 }, { name: 'Morn', from: 9, to: 12 },
+    { name: 'Aftn', from: 12, to: 17 }, { name: 'Eve', from: 17, to: 21 }, { name: 'Late', from: 21, to: 24 }
+  ];
+
+  function periodDigest(allEntries, kind, anchorKey, opts) {
+    opts = opts || {};
+    const { start, end } = periodRange(kind, anchorKey, opts.weekStart);
+    const inRange = allEntries.filter(e => { const k = dayOf(e); return k >= start && k <= end; });
+    const byDay = {};
+    inRange.forEach(e => { (byDay[dayOf(e)] = byDay[dayOf(e)] || []).push(e); });
+    const dayKeys = Object.keys(byDay).sort();
+    const days = dayKeys.map(k => dayDigest(byDay[k], { pins: (opts.pins || {})[k] }));
+    const allDays = daysIn(start, end);
+    const totalDays = allDays.length;
+
+    // Mood per day and rolling 7-day average.
+    const moodByDay = {};
+    days.forEach(d => { moodByDay[d.day] = d.mood.avg; });
+    const rolling = {};
+    allDays.forEach(k => {
+      const vals = [];
+      for (let i = 0; i < 7; i++) { const v = moodByDay[addDays(k, -i)]; if (v !== undefined) vals.push(v); }
+      if (vals.length && moodByDay[k] !== undefined) rolling[k] = vals.reduce((s, v) => s + v, 0) / vals.length;
+    });
+
+    // Top things: frequency first, then how often they made a day's top 3.
+    const itemCounts = new Map();
+    days.forEach(d => {
+      d.items.forEach(i => {
+        const k = itemKey(i);
+        const c = itemCounts.get(k) || { text: i, n: 0, top: 0 };
+        c.n++; itemCounts.set(k, c);
+      });
+      d.top3.forEach(t => { const c = itemCounts.get(itemKey(t.text)); if (c) c.top++; });
+    });
+    const topItems = [...itemCounts.values()].sort((a, b) => (b.n + b.top) - (a.n + a.top)).slice(0, 5);
+
+    // Days with each tag (habit view).
+    const tagDays = {};
+    days.forEach(d => d.tags.forEach(t => { tagDays[t.tag] = (tagDays[t.tag] || 0) + 1; }));
+    const habits = Object.entries(tagDays).filter(([t]) => t !== 'Other')
+      .map(([tag, n]) => ({ tag, days: n })).sort((a, b) => b.days - a.days);
+
+    // Heatmap: weekday x time slot. weekday 0 = Monday.
+    const heat = Array.from({ length: 7 }, () => SLOTS.map(() => ({ n: 0, mood: 0 })));
+    inRange.forEach(e => {
+      const d = new Date(e.ts);
+      const wd = (d.getDay() + 6) % 7;
+      const si = SLOTS.findIndex(s => d.getHours() >= s.from && d.getHours() < s.to);
+      const cell = heat[wd][si];
+      cell.n++; cell.mood += analyze(e).mood;
+    });
+    heat.forEach(r => r.forEach(c => { c.mood = c.n ? c.mood / c.n : 0; }));
+
+    // Mood by month (for the year view).
+    const byMonth = [];
+    if (kind === 'year') {
+      for (let m = 0; m < 12; m++) {
+        const ds = days.filter(d => parseKey(d.day).getMonth() === m);
+        byMonth.push({ month: m, days: ds.length, mood: ds.length ? ds.reduce((s, d) => s + d.mood.avg, 0) / ds.length : null,
+          top: countTags(inRange.filter(e => parseKey(dayOf(e)).getMonth() === m)).filter(t => !['Other', 'Feelings'].includes(t.tag))[0] });
+      }
+    }
+
+    const tags = countTags(inRange);
+    const moodAvg = days.length ? days.reduce((s, d) => s + d.mood.avg, 0) / days.length : null;
+    const best = days.length > 1 ? days.slice().sort((a, b) => b.mood.avg - a.mood.avg || b.count - a.count)[0] : null;
+    const worst = days.length > 1 ? days.slice().sort((a, b) => a.mood.avg - b.mood.avg || b.count - a.count)[0] : null;
+
+    // Compare with the period before.
+    let compare = null;
+    if (opts.compare !== false) {
+      const prev = periodDigest(allEntries, kind, shiftPeriod(kind, start, -1), Object.assign({}, opts, { compare: false }));
+      if (prev.days.length) {
+        const prevTags = {}; prev.tags.forEach(t => { prevTags[t.tag] = t.count; });
+        const nowTags = {}; tags.forEach(t => { nowTags[t.tag] = t.count; });
+        const scale = days.length && prev.days.length ? days.length / prev.days.length : 1;
+        const changes = TAG_NAMES.filter(t => t !== 'Other' && t !== 'Feelings').map(t => {
+          const a = nowTags[t] || 0, b = (prevTags[t] || 0) * scale;
+          return { tag: t, diff: a - b, now: a, before: prevTags[t] || 0 };
+        }).filter(c => Math.abs(c.diff) >= 2 && (c.now + c.before) >= 3).sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff)).slice(0, 3);
+        compare = { moodDiff: moodAvg != null && prev.moodAvg != null ? moodAvg - prev.moodAvg : null, changes };
+      }
+    }
+
+    const name = kind === 'week' ? 'week' : kind === 'month' ? 'month' : 'year';
+    const lines = [];
+    if (days.length) {
+      const theme = tags.filter(t => !['Other', 'Feelings'].includes(t.tag)).slice(0, 3).map(t => t.tag.toLowerCase());
+      lines.push(`You journaled ${days.length} of ${totalDays} days this ${name}${theme.length ? `, mostly about ${listJoin(theme)}` : ''}.`);
+      if (moodAvg != null) {
+        let m = `Overall mood was ${lower(moodLabel(moodAvg))}`;
+        if (compare && compare.moodDiff != null && Math.abs(compare.moodDiff) >= 0.3) m += compare.moodDiff > 0 ? `, better than last ${name}` : `, lower than last ${name}`;
+        if (best && worst && best.day !== worst.day && best.mood.avg - worst.mood.avg >= 0.5) {
+          const fmt = (k) => parseKey(k).toLocaleDateString(undefined, kind === 'week' ? { weekday: 'long' } : { month: 'short', day: 'numeric' });
+          m += `. Best day: ${fmt(best.day)}; toughest: ${fmt(worst.day)}`;
+        }
+        lines.push(m + '.');
+      }
+      if (compare && compare.changes.length) {
+        lines.push('Compared with last ' + name + ': ' + listJoin(compare.changes.map(c => `${c.diff > 0 ? 'more' : 'less'} ${c.tag.toLowerCase()}`)) + '.');
+      } else if (topItems.length) {
+        lines.push(`Main things: ${listJoin(topItems.slice(0, 3).map(t => lower(t.text)))}.`);
+      }
+    }
+
+    return { kind, start, end, totalDays, days, entries: inRange.length, tags, habits, topItems, moodByDay, rolling,
+      heat, slots: SLOTS.map(s => s.name), byMonth, moodAvg, best, worst, compare, summary: lines };
+  }
+
+  // ---------- Copy for Claude ----------
+  function claudePrompt(kind, allEntries, anchorKey, opts) {
+    opts = opts || {};
+    const fmtTime = (e) => new Date(e.ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const fmtDay = (k) => parseKey(k).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+    if (kind === 'day') {
+      const list = allEntries.filter(e => dayOf(e) === anchorKey).sort((a, b) => a.ts.localeCompare(b.ts));
+      return [
+        `These are my voice-journal notes from ${fmtDay(anchorKey)}. Please:`,
+        '1. Summarize my day in 2 to 3 plain sentences.',
+        '2. List my top 3 things from the day, with one short reason each.',
+        '3. Describe how my mood moved through the day.',
+        'Only use what is in the notes.',
+        '',
+        ...list.map(e => `[${fmtTime(e)}] ${e.text}`)
+      ].join('\n');
+    }
+    const p = periodDigest(allEntries, kind, anchorKey, opts);
+    const raw = p.days.reduce((n, d) => n + d.words, 0);
+    const head = [
+      `These are my voice-journal notes for the ${kind} of ${fmtDay(p.start)} to ${fmtDay(p.end)}. Please:`,
+      `1. Summarize my ${kind} in 3 to 4 plain sentences.`,
+      `2. List the top 5 things I did or dealt with.`,
+      '3. Point out any patterns in my mood, energy or habits, and anything worth changing next ' + kind + '.',
+      'Only use what is in the notes.',
+      ''
+    ];
+    if (raw <= 20000) {
+      const body = [];
+      p.days.forEach(d => {
+        body.push(`## ${fmtDay(d.day)}`);
+        allEntries.filter(e => dayOf(e) === d.day).sort((a, b) => a.ts.localeCompare(b.ts)).forEach(e => body.push(`[${fmtTime(e)}] ${e.text}`));
+        body.push('');
+      });
+      return head.concat(body).join('\n').trim();
+    }
+    // Too long to paste comfortably: send day digests instead of every word.
+    return head.concat(['(Daily summaries, made by the app from my notes.)', '']).concat(p.days.map(d =>
+      `## ${fmtDay(d.day)}\n${d.summary}\nTags: ${d.tags.map(t => t.tag).join(', ')}. Mood: ${moodLabel(d.mood.avg)}.`)).join('\n');
+  }
+
+  const api = { TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+    periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Insights = api;
+})(typeof window !== 'undefined' ? window : this);
