@@ -148,6 +148,23 @@ await page.click('[data-act="backup"]');
 const backup = JSON.parse(await readFile(await (await dl2).path(), 'utf8'));
 check(backup.version === 2 && backup.entries.some(e => e.tags && e.tags.includes('Social')), 'backup v2 keeps your own tags');
 
+// Day video: open, play a moment, record the whole thing
+await page.click('.tabbar [data-tab="today"]');
+await page.click('[data-act="openReel"]');
+check(await page.locator('.reel-overlay canvas').count() === 1, 'Day video opens');
+check(/scenes? from your day/.test(await page.locator('#reelStatus').innerText()), 'video plan has scenes');
+if (shots) await page.screenshot({ path: `${shots}/reel.png` });
+if (!process.env.SKIP_RECORD) {
+  const vdl = page.waitForEvent('download', { timeout: 60000 });
+  await page.click('[data-act="reelSave"]');
+  const vpath = await (await vdl).path();
+  const size = (await readFile(vpath)).length;
+  check(size > 50000, `video file saved (${Math.round(size / 1024)} KB)`);
+}
+await page.click('[data-act="reelClose"]');
+check(await page.locator('.reel-overlay').count() === 0, 'Day video closes');
+await page.click('.tabbar [data-tab="settings"]');
+
 // Wide layout overflow check
 const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
 check(!overflow, 'no sideways scrolling');

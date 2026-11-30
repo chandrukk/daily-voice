@@ -1,6 +1,8 @@
 # Daily Voice backlog: insights, summaries and next improvements
 
-_Last updated 30 Nov 2026. Planning only: nothing here is built yet._
+_Last updated 30 Nov 2026._
+
+**Status:** Chandru picked R1 and R2, then the stick-figure day video (Epic G). All three are **built** in this PR. R3 (AI summaries) and R4 (deeper insights) are parked for later.
 
 ## 1. Where we are
 
@@ -197,6 +199,34 @@ As Chandru, I want to ask things like "when did I last do laundry?" or "how many
 **E2. Open questions with Claude (M, needs Epic C)**
 - "What's been stressing me at work lately?" sends relevant day digests (not every entry) to Claude and shows an answer with dates cited.
 
+### Epic G: Funny stick-figure day video (built)
+
+Chandru's idea (30 Nov 2026): a short, funny video of the day, made from everything said between **12 AM and 11 PM** that day. It should put a smile on your face, with music and jingles, not be a rigid recap. Stick figures, no real faces.
+
+**G1. Day video from the day's updates (built)**
+As Chandru, I want a 30-second animated stick-figure video of my day, so that I can relive it with a laugh.
+- Uses entries from midnight to 11 PM on that day, in the phone's time zone (Chandru's phone is on Eastern time).
+- Each thing done becomes a 3 to 6 second scene from a library: bus stop, laundry, dishes, cleaning, meeting, desk work, gym, run, walk, cooking, couch, shopping, driving, phone call, reading, and a victory-dance fallback. Strong feelings with no action get a rain-cloud or sunshine scene.
+- At most 6 scenes; the day's top 3 are always in; scenes stay in time order; the same scene twice in a row is skipped.
+- Opens with a title card ("TODAY, starring: you, stick edition") and ends with a "Final score" of 1 to 5 stars from the day's mood.
+- Every scene has a joke caption (for example "This meeting could have been an email.") plus the time and your own words.
+- Total length about 30 seconds.
+
+**G2. Music and jingles (built)**
+- A bouncy background loop plus a sound per scene: bus honk, typing, sizzle, boing, "wah wah wah" for rough moments, "ta-da" at the end.
+- All sound is generated on the phone; no audio files, nothing downloaded.
+
+**G3. Save to Photos (built)**
+- Save video records the animation with sound (MP4 on iPhone) and offers the share sheet, where Save Video puts it in Photos.
+- Nothing is uploaded.
+
+**Next ideas for the video (not built)**
+- G4. More scenes (dog walk, school pickup, doctor, coffee, gardening, birthday) and seasonal backgrounds.
+- G5. Pick the figure's look: hat, hair, glasses, color, and a little family cast (kid, partner, dog).
+- G6. Choose the vibe: "Sitcom", "Action movie trailer", "Nature documentary" captions and music.
+- G7. Weekly blooper reel: the best 6 moments of the week in 45 seconds.
+- G8. AI-written jokes from the day's words (needs Epic C), for captions that riff on what you actually said.
+
 ### Epic F: Fresh-eyes improvements to the current app
 
 From a review of v1 (code, QA report and iPhone behaviour):
@@ -219,8 +249,9 @@ From a review of v1 (code, QA report and iPhone behaviour):
 
 | Release | Contents | Why this order | Rough effort |
 | --- | --- | --- | --- |
-| **R1. Make sense of a day** | A1, A2, A3, A4, B1, B2 (on-device), B3, B4, F7, F11 | Gives you a crisp day card and top 3 right away with no setup and no privacy trade-off. Copy for Claude covers "great prose" in the meantime. Tests land with the logic they protect | 1.5 to 2 weeks |
-| **R2. See the patterns** | D1, D2, D3, F1, F3, F6 | Needs a few weeks of tagged data, which R1 starts collecting | 1.5 weeks |
+| **R1. Make sense of a day** ✅ built | A1, A2, A3, A4, B1, B2 (on-device), B3, B4, F7, F11 | Gives you a crisp day card and top 3 right away with no setup and no privacy trade-off. Copy for Claude covers "great prose" in the meantime. Tests land with the logic they protect | 1.5 to 2 weeks |
+| **R2. See the patterns** ✅ built | D1, D2, D3, F1, F3, F6 | Needs a few weeks of tagged data, which R1 starts collecting | 1.5 weeks |
+| **R2.5 Day video** ✅ built | G1, G2, G3 | Chandru's pick right after R2 | Done |
 | **R3. AI summaries (opt-in)** | C0, C1, C2, C3, then AI headlines for D1/D2 | Upgrades the words once the structure works; you decide on the privacy trade-off | 1 week |
 | **R4. Deeper insights** | D4, D5, E1, E2, F2, F4, F5, F8, F9, F10, B5 | Patterns need months of data to be meaningful; storage move before the year view | 2 to 3 weeks |
 
@@ -228,7 +259,9 @@ Quick wins that can go into any release: F3 (undo delete), F4 (quick capture), F
 
 ## 5. Open questions for Chandru
 
-1. **AI summaries:** are you comfortable sending a day's journal text to Anthropic's API with your own key (option C), or should we stay fully on-device plus Copy for Claude?
+Answered: R1 and R2 first, then the day video; R3 and R4 later. Week start defaults to Monday and can be changed in Settings. Summaries are written without "I" or "you" ("A full day, mostly work…").
+
+1. **AI summaries (for R3, later):** are you comfortable sending a day's journal text to Anthropic's API with your own key (option C), or should we stay fully on-device plus Copy for Claude?
 2. **Tags:** is the starting list right (Work, Chores, Exercise, Health, Family, Social, Food, Errands, Learning, Rest, Mood)? Anything specific to your life to add, like a project name or hobby?
 3. **Week start:** Monday or Sunday?
 4. **Summary voice:** first person ("I finished the report") or third person ("You finished the report")?

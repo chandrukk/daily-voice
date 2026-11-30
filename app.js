@@ -632,7 +632,10 @@ function dayCardHTML(k, list) {
     ${sparkline(d.mood.series)}
     <div class="chips">${d.tags.slice(0, 3).map(t => `<span class="chip tag static">${t.tag} · ${t.count}</span>`).join('')}</div>
     ${d.enough ? '' : '<p class="muted small">Add a few more updates for a fuller summary.</p>'}
-    <div class="row end"><button class="btn link" data-act="copyClaude" data-kind="day" data-day="${k}">Copy for Claude</button></div>
+    <div class="row between">
+      <button class="btn secondary" data-act="openReel" data-day="${k}">🎬 Day video</button>
+      <button class="btn link" data-act="copyClaude" data-kind="day" data-day="${k}">Copy for Claude</button>
+    </div>
   </div>`;
 }
 
@@ -1043,6 +1046,21 @@ document.addEventListener('click', (ev) => {
       saveMeta(); render();
       break;
     }
+    case 'openReel':
+      openReel(b.dataset.day);
+      break;
+    case 'reelPlay':
+      reelPlay(false);
+      break;
+    case 'reelSave':
+      reelPlay(true);
+      break;
+    case 'reelShare':
+      reelShare();
+      break;
+    case 'reelClose':
+      closeReel();
+      break;
     case 'copyClaude':
       copyForClaude(b.dataset.kind, b.dataset.day);
       break;
@@ -1125,6 +1143,82 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pageshow', checkNewDay);
 setInterval(checkNewDay, 60000);
+
+// ---------- Day video ----------
+let reel = null;
+function openReel(day) {
+  const plan = window.Reel.plan(entries, day, I);
+  if (voice.want) stopListening();
+  const box = document.createElement('div');
+  box.className = 'reel-overlay';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', 'Day video');
+  box.innerHTML = `<div class="reel-box">
+      <canvas id="reelCanvas" aria-label="Animated stick-figure video of your day"></canvas>
+      <div class="reel-bar"><span id="reelFill"></span></div>
+      <p class="small reel-status" id="reelStatus" role="status">${plan.beats.length
+        ? `${plan.beats.length} scene${plan.beats.length === 1 ? '' : 's'} from your day, with sound. Tap Play.`
+        : 'Nothing to animate yet. Say what you did today, like "took the kid to the bus stop".'}</p>
+      <div class="row between">
+        <button class="btn link" data-act="reelClose">Close</button>
+        <div class="row">
+          <button class="btn secondary" data-act="reelPlay" ${plan.beats.length ? '' : 'disabled'}>▶ Play</button>
+          <button class="btn" data-act="reelSave" ${plan.beats.length && window.Reel.canRecord() ? '' : 'disabled'}>Save video</button>
+        </div>
+      </div>
+    </div>`;
+  document.body.appendChild(box);
+  reel = { box, plan, player: window.Reel.player($('#reelCanvas', box), plan), busy: false };
+}
+function closeReel() {
+  if (!reel) return;
+  reel.player.stop();
+  reel.box.remove();
+  reel = null;
+}
+async function reelPlay(record) {
+  if (!reel || reel.busy) return;
+  const r = reel;
+  r.busy = true;
+  r.box.querySelectorAll('[data-act="reelPlay"],[data-act="reelSave"],[data-act="reelShare"]').forEach(x => { x.disabled = true; });
+  const status = $('#reelStatus', r.box), fill = $('#reelFill', r.box);
+  status.textContent = record ? 'Recording your video. Keep this screen open for about 30 seconds.' : 'Playing…';
+  const res = await r.player.play({ record, onProgress: (q) => { fill.style.width = (q * 100).toFixed(1) + '%'; } });
+  if (reel !== r) return; // closed meanwhile
+  r.busy = false;
+  r.box.querySelectorAll('[data-act="reelPlay"],[data-act="reelSave"],[data-act="reelShare"]').forEach(x => { x.disabled = false; });
+  if (record) { const sb = r.box.querySelector('[data-act="reelShare"]'); if (sb) { sb.dataset.act = 'reelSave'; sb.textContent = 'Save video'; } }
+  if (res.error) { status.textContent = res.error; return; }
+  if (!record) { status.textContent = 'Want to keep it? Tap Save video.'; return; }
+  if (!res.blob || !res.blob.size) { status.textContent = "The recording came out empty. Try again."; return; }
+  const ext = res.type.includes('mp4') ? 'mp4' : 'webm';
+  r.file = new File([res.blob], `daily-voice-${r.plan.day}.${ext}`, { type: res.type });
+  // iPhone only opens the share sheet straight after a tap, so the recording ends with a button to tap.
+  if (navigator.canShare && navigator.canShare({ files: [r.file] })) {
+    status.textContent = 'Your video is ready. Tap Save to Photos, then Save Video.';
+    const btn = r.box.querySelector('[data-act="reelSave"]');
+    btn.dataset.act = 'reelShare';
+    btn.textContent = 'Save to Photos';
+    return;
+  }
+  downloadFile(r.file);
+  status.textContent = 'Video downloaded.';
+}
+function downloadFile(file) {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+async function reelShare() {
+  if (!reel || !reel.file) return;
+  try {
+    await navigator.share({ files: [reel.file], title: 'My day' });
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    downloadFile(reel.file);
+  }
+}
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeReel(); });
 
 // ---------- Copy for Claude ----------
 async function copyForClaude(kind, day) {

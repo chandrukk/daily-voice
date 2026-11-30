@@ -293,3 +293,12 @@ select {
 .toast { display: flex; align-items: center; gap: 12px; }
 .toast[hidden] { display: none; }
 .toast-btn { font: inherit; font-weight: 700; background: none; border: 0; color: #b7afff; padding: 6px 4px; min-height: 36px; cursor: pointer; }
+
+/* Day video */
+.reel-overlay { position: fixed; inset: 0; z-index: 30; background: rgba(10, 9, 20, .82); display: flex; align-items: center; justify-content: center; padding: calc(10px + env(safe-area-inset-top)) 12px calc(10px + env(safe-area-inset-bottom)); }
+.reel-box { background: var(--card); border-radius: 18px; padding: 12px; width: min(420px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 8px; }
+.reel-box canvas { width: 100%; max-height: calc(100vh - 210px); object-fit: contain; border-radius: 12px; aspect-ratio: 9 / 16; }
+.reel-bar { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.reel-bar span { display: block; height: 100%; width: 0; background: var(--brand); }
+.reel-status { margin: 0; color: var(--muted); }
+.reel-box .row { gap: 6px; }
