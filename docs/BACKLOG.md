@@ -1,0 +1,234 @@
+# Daily Voice backlog: insights, summaries and next improvements
+
+_Last updated 30 Nov 2026. Planning only: nothing here is built yet._
+
+## 1. Where we are
+
+**v1 is live and working on iPhone.** You tap the mic (or use the keyboard mic), talk, check the words and save. Entries are kept as text only in the phone's browser storage, with History, search, streak, backup, restore and CSV export.
+
+**Was any of this in the backlog already?** Partly, but only as one-line ideas. The original plan (Plan the Daily Voice journal app thread) and the README's "Coming next" line list:
+
+| Original idea | Status | What this backlog does with it |
+| --- | --- | --- |
+| Step 2: auto-tags (Chores, Work, Exercise, Mood, Family) and a mood worked out from speech | Not built | Kept, written up as Epic A with acceptance criteria |
+| Step 3: daily, weekly and monthly views (what you did most, mood trend, streaks, work vs home days) | Not built | Kept and expanded into Epics C and D |
+| Step 3: "Copy week for Claude" button | Not built | Kept, moved earlier (Epic B, story B4) because it's cheap and gives good summaries on day one |
+| A crisp summary of each day | **Missing** | New: Epic B |
+| Top 3 things of the day | **Missing** | New: Epic B |
+| Year view and year in review | **Missing** | New: Epic D |
+| Ask questions of your journal ("when did I last…") | **Missing** | New: Epic E |
+
+So the answer is: **enhance and add.** The summary and top 3 ideas you described were not written down anywhere, and the insights that were listed had no acceptance criteria.
+
+## 2. Key design choices
+
+### 2.1 Who writes the summary? (the big one)
+
+The app is a static GitHub Pages site and your journal lives only on your phone. There's no server of ours that could run AI. That leaves four realistic options:
+
+| Option | How it works | Quality | Privacy | Cost and setup | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| **A. On-device rules** | JavaScript in the app: keyword tags, a mood word list, and "extractive" summaries that pick your own most informative sentences | Fair. Good for counts, tags, trends and top items; summaries read like quotes rather than prose | Best: nothing leaves the phone | Free, works offline | **Foundation. Build first.** Every chart and pattern runs on this. |
+| **B. Copy for Claude** | A button copies the day/week as a ready-made prompt; you paste it into the Claude app | Excellent | You choose each time what to share | Free with your Claude plan, one extra tap | **Build early.** Near-zero effort, great results while A matures. |
+| **C. Claude API with your own key** | You paste an Anthropic API key into Settings once; the app calls the API directly from the phone to write summaries automatically | Excellent, fully automatic | Journal text for that period goes to Anthropic's API. Off by default, opt-in, clearly labeled | A few cents a month (estimate below); needs an Anthropic Console account and key | **Optional add-on.** Best experience; your call on privacy. |
+| D. AI model running inside the browser | Download a small language model into Safari | Poor to fair on iPhone | Best | Large download, slow, memory limits in Safari | Not recommended for now |
+
+**Recommendation:** build A as the base, ship B alongside it, then add C as an opt-in switch. The app always works without AI; AI only makes the words nicer.
+
+**Cost estimate for option C** (Anthropic list prices as of Nov 2026, per million tokens): a busy day of talking is about 2,000 words, roughly 3,000 tokens in and 300 out.
+
+| Model | Per day | Per month (daily + weekly + monthly roll-ups) |
+| --- | --- | --- |
+| Claude Haiku 5.5 ($0.10 in / $0.50 out) | well under 1 cent | about 1 to 2 cents |
+| Claude Opus 5.5 ($4 in / $20 out) | about 2 cents | about 60 to 80 cents |
+
+Notes for C: the key would be stored only on the phone (like the journal). Calling the API straight from a browser needs Anthropic's direct-browser-access header, which is meant for exactly this "bring your own key" case; a small spike (story C0) confirms it works from the iPhone home-screen app before we build on it.
+
+### 2.2 Summarize in layers, not all at once
+
+Year summaries shouldn't re-read every word you said all year. Instead:
+
+```
+entries ─▶ day digest ─▶ week digest ─▶ month digest ─▶ year digest
+           (tags, mood,   (built from 7    (built from     (built from
+            top 3, gist)   day digests)     week digests)   month digests)
+```
+
+Each digest is saved, with a fingerprint of the entries it came from. If you edit or add an entry, only that day and the layers above it are rebuilt. This keeps the app fast, keeps API costs tiny, and makes week/month/year views instant.
+
+### 2.3 Enrich each entry once, keep the original
+
+Each entry keeps your exact words. Tags, mood score and "things done" are stored next to it as derived fields that can always be recalculated, and any tag you change by hand wins over the automatic one. Backup files gain these fields (backup format version 2, still able to restore version 1 files).
+
+### 2.4 Storage headroom
+
+A typical entry is about 400 bytes. At 8 entries a day that's roughly 1.2 MB a year, and Safari allows about 5 MB for this kind of storage. That's 3+ years before it matters. Story F2 moves to IndexedDB (much bigger) before we get near the limit, and F1 asks Safari to treat the data as "persistent" so it isn't cleared.
+
+## 3. User stories and acceptance criteria
+
+Format: **As** Chandru, **I want** … **so that** … Acceptance criteria are written Given / When / Then. Size: S (under a day), M (1 to 3 days), L (3+ days).
+
+### Epic A: Understand each entry (on-device)
+
+**A1. Auto-tag entries (M)**
+As Chandru, I want each entry tagged automatically (Work, Chores, Exercise, Health, Family, Social, Food, Errands, Learning, Rest, Mood), so that I can see where my time and attention go without typing anything.
+- Given I save "did the dishwasher and laundry, then a 30 minute walk", when it is saved, then it shows the tags Chores and Exercise.
+- Given an entry matches no keywords, then it is tagged Other, never left blank.
+- Given the same text, the same tags always come back (no randomness).
+- Tagging takes under 50 ms per entry on an iPhone and works offline.
+- Given I have older entries from v1, when I open the new version, then all old entries are tagged once in the background.
+
+**A2. Fix a tag with one tap (S)**
+As Chandru, I want to tap a tag to remove it or add another, so that the patterns reflect what really happened.
+- Given I change a tag, when the entry is re-processed later, then my change is kept.
+- Given I edit the entry's text, then automatic tags refresh but my manual tags stay.
+
+**A3. Mood worked out from what I say (M)**
+As Chandru, I want the app to read my mood from my words, so that I never have to rate myself.
+- Each entry gets a mood score from -2 to +2 and a label: Rough, Low, Okay, Good, Great.
+- "great mood today, went for an evening walk" scores Good or Great; "hard day at work, exhausted" scores Low or Rough; "did the laundry" scores Okay (neutral).
+- Simple negation is handled: "not bad" is not negative, "not great" is not positive.
+- Given I tap the mood label, I can change it, and my choice wins.
+- A test set of at least 40 example sentences lives in the repo, and the scorer gets at least 80% of them within one step of the expected label.
+
+**A4. Pull out the "things done" (M)**
+As Chandru, I want the app to spot the concrete things I did ("did the dishwasher", "finished the report", "called Mom"), so that summaries and top 3 lists are made of real actions.
+- Phrases starting with action words (did, finished, went, called, cleaned, cooked, fixed, sent, met, bought, walked, ran, paid…) are captured as short items of at most 8 words.
+- Given I mention the same thing twice in a day, it appears once.
+- Items show as small chips under each entry and are included in the CSV export.
+
+### Epic B: Make sense of a day
+
+**B1. Day card: the day at a glance (M)**
+As Chandru, I want a card at the top of each day, so that I see what happened without reading every entry.
+- The card shows: number of entries, time span (first to last), the top 3 tags with counts, a mood line (start, end and average with a small sparkline), and the day's gist (B2) and top 3 (B3).
+- Given a day has fewer than 2 entries, the card shows only what it can and says "Add a few more updates for a fuller summary".
+- It appears on Today (for the day being viewed) and on each day in History.
+- Given I add, edit or delete an entry, the card updates within a second.
+
+**B2. Crisp summary of the day (M on-device, S with AI)**
+As Chandru, I want a 2 to 3 sentence summary of my day, so that I can remember "what the hell happened" in five seconds.
+- On-device: built from the day's tags, mood and things done, using a sentence template (for example "A busy work day with chores in the evening. Mood started low and ended good. Main things: finished the report, laundry, evening walk.").
+- With AI on (Epic C): Claude writes the summary in plain, warm language, at most 60 words, in the first person ("I…").
+- The summary never invents things: every fact must come from that day's entries (checked in the AI prompt and by spot tests).
+- Shows a small label saying where it came from: "On-device" or "Claude".
+
+**B3. Top 3 of the day (M)**
+As Chandru, I want the three most important things from my day, so that I can see the highlights at a glance.
+- Ranked by: things I did (A4) over things I only mentioned; strong feelings; words like "finally", "big", "important", "proud"; and things I spoke about at length or more than once.
+- Given fewer than 3 clear items, show only what there is.
+- I can pin or swap an item, and my choice is saved.
+- With AI on, Claude picks the top 3 and gives each a one-line reason.
+
+**B4. Copy for Claude (S)**
+As Chandru, I want a button that copies a day, week or month as a ready prompt, so that I can get a great summary in the Claude app with no setup.
+- The copied text includes a short instruction ("Summarize my day in 3 sentences, list my top 3 things, and note my mood pattern"), then each entry with its time.
+- Works for the selected day, the last 7 days and the current month.
+- A toast confirms "Copied. Paste it into Claude."
+- For long periods, uses day digests instead of raw entries to stay under a sensible size (about 20,000 words).
+
+**B5. End-of-day check-in prompt (S)**
+As Chandru, I want an optional evening prompt ("Anything else about today?"), so that the summary has the full picture.
+- In Settings I can pick a time; after that time, the Today screen shows a gentle banner if I haven't recorded since 6 pm.
+- Note: a static web app can't send iPhone notifications on its own schedule. For a real nudge, the README will show how to make an iPhone Shortcuts automation that opens Daily Voice at that time.
+
+### Epic C: AI summaries with your own key (opt-in)
+
+**C0. Spike: confirm direct API calls work from the home-screen app (S)**
+- A throwaway test page calls the Claude API from the iPhone home-screen app with a test key and gets a reply.
+- Outcome written up in this file: works / doesn't, and any iOS quirks.
+
+**C1. Turn on AI summaries (M)**
+As Chandru, I want to paste my Anthropic API key in Settings and switch on AI summaries, so that summaries are written automatically.
+- AI is off by default. Turning it on shows a clear note: "Your entries for the period being summarized are sent to Anthropic's API. Nothing else is sent."
+- The key is stored only on this phone, is shown masked, can be removed with one tap, and is never put in backups or CSV exports.
+- A "Test key" button confirms it works.
+- I can choose the model: a low-cost option (Claude Haiku 5.5) or the best-quality option (Claude Opus 5.5).
+
+**C2. Automatic daily summary (M)**
+- Given AI is on, when I open the app on a new day, the previous day's summary and top 3 are generated once and saved.
+- Given I open a past day without a saved AI summary, a "Summarize with Claude" button generates it.
+- Given I edit an entry on a day that already has a summary, the card shows "Entries changed, refresh summary?"
+- Given no network or a failed call, the on-device summary shows instead and the app says why in one line. Nothing is lost.
+- The response is requested as structured data (summary, top 3 with reasons, mood arc, tags) so the app can display it reliably.
+
+**C3. Spend guardrail (S)**
+- Settings shows calls made and estimated cost this month.
+- I can set a monthly cap; once reached, the app falls back to on-device summaries until next month.
+
+### Epic D: Patterns over week, month and year
+
+**D1. Insights tab (M)**
+As Chandru, I want a new Insights tab with Week, Month and Year switches, so that I can see patterns over time.
+- Arrows step back and forward through periods; can't go past the current period.
+- Each view shows a headline summary (D2), charts (D3), and "notable" call-outs (D4).
+- Works fully on-device; with AI on, the headline is written by Claude from the digests (2.2).
+
+**D2. Week and month summary (M)**
+- Week: "This week in 3 lines", the top 5 things done, best and toughest day (by mood), and days journaled out of 7.
+- Month: the same, plus the top 3 themes, and a comparison with last month ("more exercise, less late-night work").
+- Built from day digests, never from raw text over the whole period.
+
+**D3. Charts (M)**
+- Mood trend line (one point per day, with a 7-day rolling average).
+- Time spent talking about each tag (stacked bars by week).
+- Time-of-day heatmap: when I journal, and what mood I'm in by hour and weekday.
+- Habit streaks per tag (for example "Exercise 4 of the last 7 days").
+- Charts readable in light and dark mode and at iPhone width, with no extra library over 50 KB.
+
+**D4. Notable patterns (M, data science)**
+As Chandru, I want the app to point out patterns I might not notice, so that I learn something about myself.
+- Shows at most 3 call-outs per period, each backed by numbers, for example "Your mood is higher on days you mention Exercise (avg Good vs Okay, 12 days vs 9 days)".
+- Only shows a pattern when there are at least 5 days on each side of the comparison; otherwise stays quiet rather than guessing.
+- Correlation is worded as "tends to", never as cause.
+
+**D5. Year in review (L)**
+- From the Year view: month-by-month mood, top themes per month, biggest streaks, most-mentioned people and places (opt-in), and a short story of the year (AI) or highlights list (on-device).
+- Shareable as an image or PDF via the share sheet.
+
+### Epic E: Ask your journal
+
+**E1. Quick answers on-device (M)**
+As Chandru, I want to ask things like "when did I last do laundry?" or "how many walks this month?", so that I don't have to scroll.
+- Typed or spoken question box on History.
+- Handles "when did I last X", "how many times X this week/month", and "show days with X" using search, tags and things done.
+- Answers with a sentence plus links to the matching entries.
+
+**E2. Open questions with Claude (M, needs Epic C)**
+- "What's been stressing me at work lately?" sends relevant day digests (not every entry) to Claude and shows an answer with dates cited.
+
+### Epic F: Fresh-eyes improvements to the current app
+
+From a review of v1 (code, QA report and iPhone behaviour):
+
+| ID | Improvement | Why | Size |
+| --- | --- | --- | --- |
+| F1 | Ask Safari to keep data persistent (`navigator.storage.persist()`), and show the storage status in Settings | Safari can clear website data for sites not used for a while; this lowers that risk | S |
+| F2 | Move storage from localStorage to IndexedDB, with an automatic one-time migration | Room for years of entries plus saved digests; localStorage is about 5 MB | M |
+| F3 | Undo after delete (toast with Undo for 5 seconds) | Delete is permanent today; one wrong tap loses an entry | S |
+| F4 | Quick capture link: `?new=1` opens straight to the text box, and a README guide for an iPhone Shortcut / Back Tap / Action button to launch it | Fewer taps between the thought and the save | S |
+| F5 | Guided prompts under the mic that rotate ("What did you get done?", "How's your energy?", "Anything on your mind?") | Better input means better summaries and patterns | S |
+| F6 | History filters: by tag, mood and date range | Search is text only today | M |
+| F7 | Richer CSV: add tags, mood score, mood label, things done; plus a starter Jupyter notebook in `analysis/` | You like to analyze in Python; this makes it a 5-minute job | S |
+| F8 | Backup reminder upgrade: show "Last backup: 3 days ago" quietly in Settings and on the Day card, not only once it's overdue | The 7-day banner works, but you can't see how safe you are until it fires | S |
+| F9 | "Said yesterday" handling: if I say "yesterday I…", offer to file it under yesterday | Entries often describe earlier events | S |
+| F10 | Optional app lock with Face ID (passkey-based local lock) | Journal is private and the phone may be shared | M |
+| F11 | Automated test suite in the repo (the QA thread's Playwright scripts with the fake speech engine) run on each PR by GitHub Actions | The insight logic is easy to break silently; tests make every change safer | M |
+
+## 4. Recommended build order
+
+| Release | Contents | Why this order | Rough effort |
+| --- | --- | --- | --- |
+| **R1. Make sense of a day** | A1, A2, A3, A4, B1, B2 (on-device), B3, B4, F7, F11 | Gives you a crisp day card and top 3 right away with no setup and no privacy trade-off. Copy for Claude covers "great prose" in the meantime. Tests land with the logic they protect | 1.5 to 2 weeks |
+| **R2. See the patterns** | D1, D2, D3, F1, F3, F6 | Needs a few weeks of tagged data, which R1 starts collecting | 1.5 weeks |
+| **R3. AI summaries (opt-in)** | C0, C1, C2, C3, then AI headlines for D1/D2 | Upgrades the words once the structure works; you decide on the privacy trade-off | 1 week |
+| **R4. Deeper insights** | D4, D5, E1, E2, F2, F4, F5, F8, F9, F10, B5 | Patterns need months of data to be meaningful; storage move before the year view | 2 to 3 weeks |
+
+Quick wins that can go into any release: F3 (undo delete), F4 (quick capture), F5 (guided prompts).
+
+## 5. Open questions for Chandru
+
+1. **AI summaries:** are you comfortable sending a day's journal text to Anthropic's API with your own key (option C), or should we stay fully on-device plus Copy for Claude?
+2. **Tags:** is the starting list right (Work, Chores, Exercise, Health, Family, Social, Food, Errands, Learning, Rest, Mood)? Anything specific to your life to add, like a project name or hobby?
+3. **Week start:** Monday or Sunday?
+4. **Summary voice:** first person ("I finished the report") or third person ("You finished the report")?

@@ -12,7 +12,7 @@ A personal voice journal for iPhone. Tap the mic and talk about your day: chores
 | History | Every entry grouped by day, a search box (for example "walk" or "laundry"), entry count, days journaled, and your current streak |
 | Settings | Save backup and Restore backup (to Files or iCloud Drive), Export CSV for analysis, help with voice permissions, and Delete all |
 
-Coming next: automatic tags (Chores, Work, Exercise, Mood and more), mood worked out from what you say, and daily, weekly and monthly insights.
+Coming next: automatic tags and mood, a daily summary and top 3, and week, month and year insights. See [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Use it
 
