@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#5b4fc7">
+  <meta name="description" content="A personal voice journal: talk about your day, save it, and look back.">
+  <title>Daily Voice</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Daily Voice">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 id="title">Daily Voice</h1>
+  </header>
+
+  <main id="app" aria-live="polite"></main>
+
+  <nav class="tabbar" id="tabbar">
+    <button data-tab="today" aria-label="Today"><span class="ti">&#127908;</span>Today</button>
+    <button data-tab="history" aria-label="History"><span class="ti">&#128214;</span>History</button>
+    <button data-tab="settings" aria-label="Settings"><span class="ti">&#9881;</span>Settings</button>
+  </nav>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
