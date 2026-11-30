@@ -1,0 +1,52 @@
+// Unit tests for the day video plan. Run with: node --test tests/*.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const I = require('../insights.js');
+const Reel = require('../reel.js');
+
+const day = '2026-11-30';
+const at = (h, m) => new Date(2026, 10, 30, h, m).toISOString();
+const mk = (list) => list.map(([h, m, text], i) => ({ id: 'r' + i, ts: at(h, m), text }));
+
+test('scenes match what you did, in time order', () => {
+  const p = Reel.plan(mk([
+    [7, 40, 'Took the kid to the bus stop'],
+    [12, 0, 'Did the laundry'],
+    [18, 0, 'Went to the gym'],
+    [20, 0, 'Cooked dinner']
+  ]), day, I);
+  assert.deepEqual(p.beats.map(b => b.scene.id), ['bus', 'laundry', 'gym', 'cook']);
+  assert.ok(p.beats.every(b => b.quip && b.item));
+});
+
+test('covers midnight until 11 PM only', () => {
+  const p = Reel.plan(mk([[0, 5, 'Read a book'], [22, 59, 'Watched a movie'], [23, 10, 'Did the dishes']]), day, I);
+  assert.deepEqual(p.beats.map(b => b.scene.id), ['read', 'couch']);
+});
+
+test('about 30 seconds, at most 6 scenes, top 3 kept', () => {
+  const lines = [];
+  for (let h = 6; h < 22; h++) lines.push([h, 0, ['Walked the dog', 'Fixed a bug', 'Did the dishes', 'Called mom', 'Drove to the store', 'Read a book', 'Cooked lunch', 'Watched a show'][h % 8] + ' ' + h]);
+  lines.push([21, 30, 'Finally finished the big presentation']);
+  const p = Reel.plan(mk(lines), day, I);
+  assert.equal(p.beats.length, 6);
+  assert.ok(Math.abs(p.duration - 30) < 0.01);
+  assert.ok(p.beats.some(b => /presentation/i.test(b.item)));
+  const ts = p.beats.map(b => b.ts);
+  assert.deepEqual(ts, ts.slice().sort());
+});
+
+test('strong feelings and plain mentions still get a scene', () => {
+  const p = Reel.plan(mk([[9, 0, 'Long meeting with the client'], [21, 0, 'Feeling awful and exhausted']]), day, I);
+  assert.deepEqual(p.beats.map(b => b.scene.id), ['meeting', 'rain']);
+});
+
+test('star rating follows mood', () => {
+  assert.equal(Reel.plan(mk([[9, 0, 'Amazing wonderful day, went for a walk']]), day, I).stars, 5);
+  assert.equal(Reel.plan(mk([[9, 0, 'Terrible awful day, called the bank']]), day, I).stars, 1);
+});
+
+test('empty day has no scenes', () => {
+  assert.equal(Reel.plan([], day, I).beats.length, 0);
+});
