@@ -202,3 +202,11 @@ mark { background: #fff3a3; color: inherit; border-radius: 3px; padding: 0 2px; 
   font-size: .9rem; z-index: 20;
   max-width: 90vw;
 }
+
+.voice-note {
+  margin-top: 12px; text-align: left;
+  background: var(--warn-bg); color: var(--warn-text);
+  border-radius: 12px; padding: 10px 12px;
+}
+.voice-note p { margin: 0 0 4px; font-size: .9rem; }
+.voice-note .muted { color: inherit; opacity: .8; }

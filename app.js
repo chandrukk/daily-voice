@@ -145,13 +145,56 @@ const voice = {
 function draftText() { return store.get(KEY_DRAFT, ''); }
 function setDraft(t) { store.set(KEY_DRAFT, t); }
 
-function startListening() {
-  if (!voice.supported) {
-    const ta = $('#draft');
-    if (ta) ta.focus();
-    toast('Tap the mic on your keyboard to talk.');
-    return;
+const isStandalone = () => !!(window.navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
+
+// Keyboard mode: used when the browser has no voice typing, or when it failed on this
+// device before. The mic button then opens the keyboard, whose own mic key works everywhere.
+const keyboardMode = () => !voice.supported || !!meta.voiceFail;
+
+function useKeyboardMic() {
+  const ta = $('#draft');
+  if (ta) {
+    ta.focus();
+    const end = ta.value.length;
+    try { ta.setSelectionRange(end, end); } catch (e) { /* ignore */ }
+    ta.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
+  toast('Tap the mic key on your keyboard, then talk.');
+}
+
+// Voice typing didn't work. Say so plainly, remember it, and switch to the keyboard mic.
+function voiceFailed(code) {
+  cancelListening();
+  meta.voiceFail = { code: String(code || 'unknown'), standalone: isStandalone(), at: new Date().toISOString() };
+  saveMeta();
+  if (currentTab === 'today') renderToday();
+}
+
+function voiceNoteHTML() {
+  if (!voice.supported) return '';
+  const f = meta.voiceFail;
+  if (!f) return '';
+  const blocked = f.code === 'not-allowed' || f.code === 'service-not-allowed';
+  let msg;
+  if (f.standalone) {
+    msg = 'Voice typing didn\'t start in the home-screen app. iPhone often blocks it there. ' +
+      'Tap the mic button, then the mic key on your keyboard: it works the same way. ' +
+      'Or open chandrukk.github.io/daily-voice in Safari, where the big mic works.';
+  } else if (blocked) {
+    msg = 'iPhone blocked the microphone or speech recognition. In the Settings app, check Apps, Safari, Microphone (Allow), ' +
+      'and that Siri or Dictation is turned on. Until then, tap the mic button and use the mic key on your keyboard.';
+  } else {
+    msg = 'Voice typing didn\'t start. Tap the mic button and use the mic key on your keyboard instead.';
+  }
+  return `<div class="voice-note" role="status">
+      <p>${esc(msg)}</p>
+      <div class="row between"><span class="muted small">Code: ${esc(f.code)}</span>
+      <button class="btn link" data-act="retryVoice">Try voice again</button></div>
+    </div>`;
+}
+
+function startListening() {
+  if (keyboardMode()) { useKeyboardMic(); return; }
   const ta = $('#draft');
   voice.base = ta ? ta.value : draftText();
   voice.final = '';
@@ -159,8 +202,15 @@ function startListening() {
   voice.want = true;
   voice.blocked = false;
   voice.quickEnds = 0;
+  voice.alive = false;
   openSession();
   renderRecorderState();
+  // Some iPhones (often the home-screen app) accept start() and then never begin
+  // listening, with no error. If nothing happens within a few seconds, say so.
+  clearTimeout(voice.watchdog);
+  voice.watchdog = setTimeout(() => {
+    if (voice.want && !voice.alive) voiceFailed('no-start');
+  }, 4000);
 }
 
 function openSession() {
@@ -170,7 +220,11 @@ function openSession() {
   rec.interimResults = true;
   rec.maxAlternatives = 1;
 
+  const alive = () => { if (!voice.alive) { voice.alive = true; renderRecorderState(); } };
+  rec.onstart = alive;
+  rec.onaudiostart = alive;
   rec.onresult = (ev) => {
+    voice.alive = true;
     let fin = '', mid = '';
     for (let i = 0; i < ev.results.length; i++) {
       const r = ev.results[i];
@@ -185,8 +239,10 @@ function openSession() {
   rec.onerror = (ev) => {
     if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
       voice.blocked = true;
+      // A restart after a pause can be refused on iPhone even though the first start worked.
+      // Only treat it as broken if listening never got going.
+      if (!voice.alive || ev.error === 'service-not-allowed') { voiceFailed(ev.error); return; }
       voice.want = false;
-      toast('Microphone or speech access is off. See Settings for how to turn it on.');
     } else if (ev.error === 'audio-capture') {
       voice.want = false;
       toast('No microphone found.');
@@ -209,8 +265,10 @@ function openSession() {
       try { openSession(); } catch (e) { voice.want = false; }
       if (voice.want) return;
     }
+    const neverStarted = voice.want && !voice.alive;
     voice.want = false;
     voice.rec = null;
+    if (neverStarted) { voiceFailed('ended'); return; }
     renderRecorderState();
   };
 
@@ -221,8 +279,7 @@ function openSession() {
   } catch (e) {
     voice.want = false;
     voice.rec = null;
-    toast('Could not start listening. Try again.');
-    renderRecorderState();
+    voiceFailed('start-error');
   }
 }
 
@@ -246,6 +303,7 @@ function stopListening() {
 
 // Stop listening and throw away whatever the engine still has in flight.
 function cancelListening() {
+  clearTimeout(voice.watchdog);
   voice.want = false;
   const rec = voice.rec;
   voice.rec = null;
@@ -280,7 +338,7 @@ function renderRecorderState() {
   mic.classList.toggle('on', on);
   mic.setAttribute('aria-label', on ? 'Stop listening' : 'Start talking');
   mic.innerHTML = on ? STOP_SVG : MIC_SVG;
-  $('#micLabel').textContent = on ? 'Listening. Tap to stop.' : (draftText() ? 'Tap to add more' : 'Tap and talk');
+  $('#micLabel').textContent = on ? (voice.alive ? 'Listening. Tap to stop.' : 'Starting the mic...') : (draftText() ? 'Tap to add more' : 'Tap and talk');
   updateDraftButtons();
 }
 
@@ -491,16 +549,17 @@ function renderToday() {
   const list = entriesOn(k);
   $('#title').textContent = 'Daily Voice';
   const draft = voice.want ? joinText(voice.base, voice.final) : draftText();
-  const hint = voice.supported
+  const hint = voice.supported && !meta.voiceFail
     ? (k === t ? 'Say what you did, how you feel, or how work went.' : `Saving now adds this entry to ${esc(k === addDays(t, -1) ? 'yesterday' : longDate(k))}.`)
-    : 'Voice typing isn\'t available here. Tap the box, then the mic on your keyboard.';
+    : (k === t ? 'Tap the mic, then the mic key on your keyboard, and talk.' : `Saving now adds this entry to ${esc(k === addDays(t, -1) ? 'yesterday' : longDate(k))}.`);
 
   app.innerHTML = `
     ${backupBanner()}
     <div class="card recorder">
-      <button class="mic${voice.want ? ' on' : ''}" id="mic" data-act="mic" aria-label="${voice.want ? 'Stop listening' : 'Start talking'}">${voice.want ? STOP_SVG : MIC_SVG}</button>
+      <button class="mic${voice.want ? ' on' : ''}" id="mic" data-act="mic" aria-label="${voice.want ? 'Stop listening' : (keyboardMode() ? 'Talk with the keyboard mic' : 'Start talking')}">${voice.want ? STOP_SVG : MIC_SVG}</button>
       <p class="mic-label" id="micLabel">${voice.want ? 'Listening. Tap to stop.' : (draft ? 'Tap to add more' : 'Tap and talk')}</p>
       <p class="muted small mic-hint">${hint}</p>
+      ${voiceNoteHTML()}
       <div class="draft">
         <textarea id="draft" aria-label="Your entry" placeholder="Your words show up here. You can fix them before saving.">${esc(draft)}</textarea>
         <div class="interim small" id="interim"></div>
@@ -591,6 +650,7 @@ function renderSettings() {
 
     <div class="card">
       <h2>Voice</h2>
+      ${meta.voiceFail ? `<p class="muted">Voice typing didn't work on this phone last time (code ${esc(meta.voiceFail.code)}), so the mic button uses the keyboard mic. You can try again from the Today page.</p>` : ''}
       ${voice.supported
         ? '<p class="muted">Voice typing is available. The first time you tap the mic, iPhone asks for permission to use the microphone and speech recognition. Tap Allow.</p>'
         : '<p class="muted">This browser doesn\'t offer voice typing to web apps. You can still talk: tap the text box, then tap the mic on the keyboard.</p>'}
@@ -624,6 +684,12 @@ document.addEventListener('click', (ev) => {
   switch (b.dataset.act) {
     case 'mic':
       if (voice.want) stopListening(); else startListening();
+      break;
+    case 'retryVoice':
+      delete meta.voiceFail;
+      saveMeta();
+      renderToday();
+      startListening(); // still inside the tap, so iPhone allows the mic prompt
       break;
     case 'saveEntry':
       saveDraftAsEntry();
