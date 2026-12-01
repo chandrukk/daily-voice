@@ -261,6 +261,12 @@ How Epic H was built (kept simple, as Chandru asked):
 - H2: fixes are applied when you tap Save (a toast says so), rather than while you talk. Ignoring the "Always fix" toast is "just this once". Settings also lets you add a fix by hand.
 - H3: as written.
 
+**H4. Edit the day's summary and top 3 in place (S, built)**
+From Chandru's retest on 1 Dec: the "Always fix" box edits raw entries, but what matters is the generated summary and top 3, because that is what the video shows.
+- The day card has "Edit summary and top 3": one box for the summary and three for the top 3.
+- My version replaces the generated one on the card, in the wrap-up, the day video captions, the week story and the week video. It holds after the cutoff.
+- Raw entries are not changed. "Back to automatic" removes my version. Edits are in backups.
+
 ### Epic I: Next-level ideas (Claude's top 3, built)
 
 Picked for any user, not just Chandru: each one gives a reason to open the app every day, or makes it more valuable the longer it's used. All work on the phone with no AI.
