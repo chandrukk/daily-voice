@@ -2,7 +2,7 @@
 
 _Last updated 1 Dec 2026._
 
-**Status:** Chandru picked R1 and R2, then the stick-figure day video (Epic G). All three are **built** in this PR. R3 (AI summaries) and R4 (deeper insights) are parked for later. On 1 Dec, after a day of real use, Chandru's fixes (Epic H) and Claude's top 3 next-level ideas (Epic I) were added; both are waiting for Chandru's go.
+**Status:** Chandru picked R1 and R2, then the stick-figure day video (Epic G). All three are **built** in this PR. R3 (AI summaries) and R4 (deeper insights) are parked for later. On 1 Dec, after a day of real use, Chandru's fixes (Epic H) and Claude's top 3 next-level ideas (Epic I) were added, and Chandru said go for all six, on the phone with no AI. Both epics are **built** (see "How it was built" under each).
 
 ## 1. Where we are
 
@@ -227,7 +227,7 @@ As Chandru, I want a 30-second animated stick-figure video of my day, so that I 
 - G7. Weekly blooper reel: the best 6 moments of the week in 45 seconds.
 - G8. AI-written jokes from the day's words (needs Epic C), for captions that riff on what you actually said.
 
-### Epic H: Fixes from the first full day of use (parked, ready to build)
+### Epic H: Fixes from the first full day of use (built)
 
 Chandru used v2 for a full day on 30 Nov 2026. Verdict: "MVP has definitely come good". Three things to fix. Agreed as worth doing; Chandru asked to wait before building. Estimated effort: about 1 day in total.
 
@@ -256,7 +256,12 @@ As Chandru, I want the numbers and chart on the card to explain themselves.
 - The mood line becomes a labeled strip: the mood at each update with its time, for example "😕 8 AM → 😐 1 PM → 🙂 8 PM", plus the words "Mood through the day".
 - Each block has a short heading, so nothing on the card needs guessing.
 
-### Epic I: Next-level ideas (Claude's top 3, not built)
+How Epic H was built (kept simple, as Chandru asked):
+- H1: entries saved after the cutoff simply flow into the final summary, so no separate "Update summary" button is needed.
+- H2: fixes are applied when you tap Save (a toast says so), rather than while you talk. Ignoring the "Always fix" toast is "just this once". Settings also lets you add a fix by hand.
+- H3: as written.
+
+### Epic I: Next-level ideas (Claude's top 3, built)
 
 Picked for any user, not just Chandru: each one gives a reason to open the app every day, or makes it more valuable the longer it's used. All work on the phone with no AI.
 
@@ -280,6 +285,11 @@ Why: looking back is the emotional payoff of journaling, and it grows in value e
 - Today shows a small "On this day" card when there's an entry from 1 week, 1 month or 1 year ago: the gist, the mood, and a tap to open that day.
 - Every Sunday evening (or Saturday, if the week starts on Sunday), Insights shows "Your week" as a swipeable story: best moment, toughest moment, top things, mood arc, habits. It ends with a 45-second weekly video made of each day's best scene (builds on G7).
 - Both work on the phone, from the existing day digests.
+
+How Epic I was built:
+- I1: as written, with 10 rotating questions and Skip.
+- I2: open loops from the last 3 weeks show on Today with ✓ and ✕ (and Undo); "Looks done" appears when a later entry matches. Loops closed show in week and month views.
+- I3: the week story opens from a "📖 Your week story" button in the week view, and Today shows a "Your week story is ready" banner on the first two days of a new week. Tap or swipe through slides; the last one plays the week video.
 
 ### Epic F: Fresh-eyes improvements to the current app
 
@@ -306,8 +316,8 @@ From a review of v1 (code, QA report and iPhone behaviour):
 | **R1. Make sense of a day** ✅ built | A1, A2, A3, A4, B1, B2 (on-device), B3, B4, F7, F11 | Gives you a crisp day card and top 3 right away with no setup and no privacy trade-off. Copy for Claude covers "great prose" in the meantime. Tests land with the logic they protect | 1.5 to 2 weeks |
 | **R2. See the patterns** ✅ built | D1, D2, D3, F1, F3, F6 | Needs a few weeks of tagged data, which R1 starts collecting | 1.5 weeks |
 | **R2.5 Day video** ✅ built | G1, G2, G3 | Chandru's pick right after R2 | Done |
-| **R2.6 Day-one fixes** (parked, ready) | H1, H2, H3 | From Chandru's first full day; small and high value | About 1 day |
-| **R2.7 Daily habit** (proposed) | I1, I2, I3 | Gives a reason to open the app every morning and evening | About 1 to 1.5 weeks |
+| **R2.6 Day-one fixes** (built) | H1, H2, H3 | From Chandru's first full day; small and high value | About 1 day |
+| **R2.7 Daily habit** (built) | I1, I2, I3 | Gives a reason to open the app every morning and evening | About 1 to 1.5 weeks |
 | **R3. AI summaries (opt-in)** | C0, C1, C2, C3, then AI headlines for D1/D2 | Upgrades the words once the structure works; you decide on the privacy trade-off | 1 week |
 | **R4. Deeper insights** | D4, D5, E1, E2, F2, F4, F5, F8, F9, F10, B5 | Patterns need months of data to be meaningful; storage move before the year view | 2 to 3 weeks |
 

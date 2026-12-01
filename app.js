@@ -368,8 +368,10 @@ function saveDraftAsEntry() {
     cancelListening();
   }
   const ta = $('#draft');
-  const text = tidy(ta ? ta.value : draftText());
-  if (!text) return;
+  const said = tidy(ta ? ta.value : draftText());
+  if (!said) return;
+  const text = I.applyFixes(said, fixesList()); // words you taught the app to fix
+  const fixed = text !== said;
   const now = new Date();
   // Saving while looking at an earlier day files the entry on that day, at the current time.
   let ts = now;
@@ -378,13 +380,65 @@ function saveDraftAsEntry() {
     d.setHours(now.getHours(), now.getMinutes(), now.getSeconds());
     ts = d;
   }
-  entries.push({ id: newId(), ts: ts.toISOString(), text });
+  const entry = { id: newId(), ts: ts.toISOString(), text };
+  const answering = wrapQ && wrapQ.day === todayKey() && viewDate === todayKey();
+  if (answering) entry.tags = I.autoTags(text).filter(t => t !== 'Other').concat('Reflection');
+  entries.push(entry);
   if (!saveEntries()) { entries.pop(); return; }
   setDraft('');
   voice.base = '';
-  toast('Saved');
+  if (answering) {
+    finishWrap();
+    return;
+  }
+  toast(fixed ? 'Saved, with your remembered fixes' : 'Saved');
   if (persisted === false && entries.length === 1) askPersist();
   renderToday();
+}
+
+// ---------- Evening wrap-up flow ----------
+function finishWrap() {
+  const day = wrapQ ? wrapQ.day : todayKey();
+  wrapQ = null;
+  meta.wraps = meta.wraps || {};
+  meta.wraps[day] = true;
+  saveMeta();
+  const s = wrapStreak();
+  toast(s > 1 ? `Day wrapped. 🌙 ${s} evenings in a row` : 'Day wrapped. Sleep well 🌙');
+  renderToday();
+  openReel(day);
+}
+function openWrap() {
+  if (voice.want) stopListening();
+  closeWrap();
+  wrapBox = document.createElement('div');
+  wrapBox.className = 'reel-overlay';
+  wrapBox.setAttribute('role', 'dialog');
+  wrapBox.setAttribute('aria-label', 'Wrap up your day');
+  document.body.appendChild(wrapBox);
+  renderWrap();
+}
+function renderWrap() {
+  if (!wrapBox) return;
+  const k = todayKey();
+  const d = digestFor(k);
+  if (!d) { closeWrap(); return; }
+  const pins = pinsFor(k);
+  wrapBox.innerHTML = `<div class="reel-box sheet">
+    <h2>🌙 Your day</h2>
+    <p class="summary">${esc(d.summary)}</p>
+    <h3 class="sub">Top 3</h3>
+    <ol class="top3">${d.top3.map(t => `<li><b>${t.pinned ? '★ ' : ''}${esc(t.text)}</b></li>`).join('')}</ol>
+    ${d.items.length > 1 ? `<p class="small muted">Not right? Tap up to 3 things to pin them as your top 3.</p>
+    <div class="chips">${d.items.slice(0, 12).map(i => { const on = pins.includes(i); return `<button class="chip done${on ? ' on' : ''}" data-act="pin" data-day="${k}" data-item="${esc(i)}" aria-pressed="${on}">${on ? '★' : '☆'} ${esc(i)}</button>`; }).join('')}</div>` : ''}
+    <div class="row between">
+      <button class="btn link" data-act="wrapClose">Later</button>
+      <button class="btn" data-act="wrapNext">Next: one question</button>
+    </div>
+  </div>`;
+}
+function closeWrap() {
+  if (wrapBox) { wrapBox.remove(); wrapBox = null; }
 }
 
 // ---------- Backup, restore, export ----------
@@ -395,8 +449,9 @@ function backupDue() {
 }
 
 function backupJSON() {
-  return JSON.stringify({ app: 'daily-voice', version: 2, exportedAt: new Date().toISOString(), entries,
-    pins: meta.pins || {} }, null, 2);
+  return JSON.stringify({ app: 'daily-voice', version: 3, exportedAt: new Date().toISOString(), entries,
+    pins: meta.pins || {}, fixes: fixesList(), wraps: meta.wraps || {}, loops: meta.loops || {},
+    settings: { cutoff: cutoffHour(), weekStart: weekStart() } }, null, 2);
 }
 
 function download(name, text, type) {
@@ -464,6 +519,29 @@ function exportCSV() {
   shareOrDownload(`daily-voice-${todayKey()}.csv`, text, 'text/csv', 'Daily Voice entries');
 }
 
+// Restore keeps what's on the phone and only adds what's missing.
+function mergeMeta(data) {
+  const isDay = (k) => /^\d{4}-\d{2}-\d{2}$/.test(k);
+  if (Array.isArray(data.fixes)) {
+    const have = fixesList();
+    data.fixes.forEach(f => {
+      if (f && typeof f.from === 'string' && typeof f.to === 'string' && f.from.trim() && f.to.trim() && !have.some(h => sameFix(h, f))) have.push({ from: f.from.trim(), to: f.to.trim() });
+    });
+    meta.fixes = have;
+  }
+  if (data.wraps && typeof data.wraps === 'object') {
+    meta.wraps = meta.wraps || {};
+    Object.keys(data.wraps).forEach(k => { if (isDay(k) && data.wraps[k]) meta.wraps[k] = true; });
+  }
+  if (data.loops && typeof data.loops === 'object') {
+    meta.loops = meta.loops || {};
+    Object.entries(data.loops).forEach(([k, v]) => {
+      if (!meta.loops[k] && v && ['done', 'dismissed'].includes(v.state)) meta.loops[k] = { state: v.state, at: String(v.at || '') };
+    });
+  }
+  saveMeta();
+}
+
 function onRestoreFile(ev) {
   const file = ev.target.files && ev.target.files[0];
   if (!file) return;
@@ -481,6 +559,7 @@ function onRestoreFile(ev) {
         });
         saveMeta();
       }
+      mergeMeta(data);
       if (add.length) {
         entries = entries.concat(add);
         if (!saveEntries()) { entries = entries.slice(0, entries.length - add.length); return; }
@@ -543,6 +622,105 @@ const moodClass = (m) => 'm' + String(Math.round(m)).replace('-', 'n');
 
 function pinsFor(day) { return (meta.pins && meta.pins[day]) || []; }
 
+// ---------- Evening cutoff (H1) ----------
+// Before the cutoff, today is "your day so far". After it, the summary and top 3 are final.
+const cutoffHour = () => ([21, 22, 23].includes(meta.cutoff) ? meta.cutoff : 21);
+const cutoffLabel = () => `${cutoffHour() - 12} PM`;
+const isFinal = (k) => k < todayKey() || new Date().getHours() >= cutoffHour();
+
+// ---------- Remembered corrections (H2) ----------
+let pendingFix = null;
+const fixesList = () => (Array.isArray(meta.fixes) ? meta.fixes : []);
+const sameFix = (a, b) => a.from.toLowerCase() === b.from.toLowerCase();
+function addFix(fix) {
+  meta.fixes = fixesList().filter(f => !sameFix(f, fix)).concat({ from: fix.from, to: fix.to });
+  saveMeta();
+  let n = 0;
+  entries.forEach(e => {
+    const t = I.applyFixes(e.text, [fix]);
+    if (t !== e.text) { e.text = t; e.editedAt = new Date().toISOString(); n++; }
+  });
+  if (n) saveEntries();
+  return n;
+}
+
+// ---------- Open loops (I2) ----------
+// Loops come from what you say ("I need to call the dentist"). Only their state is stored.
+const loopState = (key) => (meta.loops && meta.loops[key]) || null;
+function loopsIn(list) {
+  const out = [];
+  list.slice().sort((a, b) => a.ts.localeCompare(b.ts)).forEach(e => I.openLoops(e.text).forEach(text => {
+    const key = e.id + '|' + I.itemKey(text);
+    const st = loopState(key);
+    out.push({ key, text, day: entryDay(e), ts: e.ts, state: st ? st.state : '', at: st ? st.at : '' });
+  }));
+  return out;
+}
+function openLoopsNow() {
+  const from = addDays(todayKey(), -20);
+  return loopsIn(entries.filter(e => entryDay(e) >= from)).filter(l => !l.state);
+}
+function loopHint(loop) {
+  for (const e of entries) {
+    if (e.ts <= loop.ts) continue;
+    const hit = I.analyze(e).items.find(it => I.loopClosedBy(loop.text, it));
+    if (hit) return hit;
+  }
+  return '';
+}
+function setLoop(key, state) {
+  meta.loops = meta.loops || {};
+  if (state) meta.loops[key] = { state, at: new Date().toISOString() };
+  else delete meta.loops[key];
+  saveMeta();
+}
+// Loops you closed on a day count as things done, so they can make that day's top 3.
+function closedOn(day) {
+  return Object.entries(meta.loops || {}).filter(([, v]) => v.state === 'done' && v.at && dateKey(new Date(v.at)) === day)
+    .map(([key, v]) => {
+      const id = key.split('|')[0];
+      const e = entries.find(x => x.id === id);
+      const l = e && I.openLoops(e.text).find(t => key === id + '|' + I.itemKey(t));
+      return l ? { text: l, why: 'closed an open loop', ts: v.at } : null;
+    }).filter(Boolean);
+}
+const digestFor = (k, list) => I.dayDigest(list || entriesOn(k), { pins: pinsFor(k), extra: closedOn(k) });
+
+// ---------- Evening wrap-up (I1) ----------
+const WRAP_QUESTIONS = [
+  'What made you smile today?', 'What would you do differently today?', 'What are you grateful for today?',
+  'What drained your energy today?', 'Who made your day better?', 'What did you learn today?',
+  'What are you looking forward to tomorrow?', 'What was the hardest part of today?',
+  'What is one small win from today?', 'What should tomorrow-you remember?'
+];
+function wrapQuestion(day) {
+  let h = 0;
+  for (const c of day) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return WRAP_QUESTIONS[h % WRAP_QUESTIONS.length];
+}
+const isWrapped = (k) => !!(meta.wraps && meta.wraps[k]);
+function wrapStreak() {
+  let k = isWrapped(todayKey()) ? todayKey() : addDays(todayKey(), -1);
+  let n = 0;
+  while (isWrapped(k)) { n++; k = addDays(k, -1); }
+  return n;
+}
+let wrapQ = null; // { day, q } while the wrap-up question is waiting for an answer
+let wrapBox = null;
+
+// ---------- On this day (I3) ----------
+function monthsBack(k, n) {
+  const d = parseKey(k);
+  const t = new Date(d.getFullYear(), d.getMonth() - n, 1);
+  const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+  t.setDate(Math.min(d.getDate(), last));
+  return dateKey(t);
+}
+function onThisDay(k) {
+  return [['A week ago', addDays(k, -7)], ['A month ago', monthsBack(k, 1)], ['A year ago', monthsBack(k, 12)]]
+    .map(([label, day]) => ({ label, day, list: entriesOn(day) })).filter(x => x.list.length);
+}
+
 function entryHTML(e, highlight) {
   const a = I.analyze(e);
   if (editingId === e.id) {
@@ -601,42 +779,115 @@ function entryHTML(e, highlight) {
     </div></div>`;
 }
 
-// ---------- Small charts (plain SVG, no library) ----------
-function sparkline(series) {
-  if (series.length < 2) return '';
-  const w = 120, h = 32, pad = 4;
-  const x = (i) => pad + i * (w - 2 * pad) / (series.length - 1);
-  const y = (v) => h / 2 - v * (h / 2 - pad) / 2;
-  const pts = series.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Mood through the day: ${series.map(v => I.moodLabel(v)).join(', ')}">
-    <line x1="0" x2="${w}" y1="${h / 2}" y2="${h / 2}" class="axis"/>
-    <polyline points="${pts}" class="line"/>
-    ${series.map((v, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="2.6" class="dot ${moodClass(v)}"/>`).join('')}
-  </svg>`;
-}
-
 function fmtTime(iso) { return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
 
+// Mood through the day in plain words: an emoji and a time for each update (up to 6).
+function moodStrip(list) {
+  const sorted = list.slice().sort((a, b) => a.ts.localeCompare(b.ts));
+  if (sorted.length < 2) return '';
+  const pick = sorted.length <= 6 ? sorted : [0, 1, 2, 3, 4, 5].map(i => sorted[Math.round(i * (sorted.length - 1) / 5)]);
+  return `<div class="moodstrip" aria-label="Mood through the day">
+    <span class="small muted">Mood through the day</span>
+    <div class="ms-row">${pick.map(e => { const m = I.analyze(e).mood; return `<span class="ms ${moodClass(m)}" title="${esc(I.moodLabel(m))}"><b>${MOOD_EMOJI[m]}</b><i>${esc(timeOf(e))}</i></span>`; }).join('')}</div>
+  </div>`;
+}
+
 function dayCardHTML(k, list) {
-  const d = I.dayDigest(list, { pins: pinsFor(k) });
+  const d = digestFor(k, list);
   if (!d) return '';
-  return `<div class="card daycard" aria-label="Day at a glance">
-    <div class="row between"><h2>Day at a glance</h2><span class="source">On-device</span></div>
-    <p class="summary">${esc(d.summary)}</p>
-    ${d.top3.length ? `<h3 class="sub">Top 3</h3><ol class="top3">${d.top3.map(t => `<li><b>${t.pinned ? '★ ' : ''}${esc(t.text)}</b> <span class="muted small">${esc(t.why)}</span></li>`).join('')}</ol>` : ''}
-    <div class="glance">
+  const final = isFinal(k);
+  const today = k === todayKey();
+  const glance = `<div class="glance">
       <div><span class="k">Entries</span><span class="v">${d.count}</span></div>
       <div><span class="k">Time</span><span class="v small">${esc(fmtTime(d.first))}${d.count > 1 ? ' to ' + esc(fmtTime(d.last)) : ''}</span></div>
-      <div><span class="k">Mood</span><span class="v small">${MOOD_EMOJI[Math.round(d.mood.avg)]} ${esc(I.moodLabel(d.mood.avg))}</span></div>
-    </div>
-    ${sparkline(d.mood.series)}
-    <div class="chips">${d.tags.slice(0, 3).map(t => `<span class="chip tag static">${t.tag} · ${t.count}</span>`).join('')}</div>
-    ${d.enough ? '' : '<p class="muted small">Add a few more updates for a fuller summary.</p>'}
-    <div class="row between">
-      <button class="btn secondary" data-act="openReel" data-day="${k}">🎬 Day video</button>
+      <div><span class="k">Overall mood</span><span class="v small">${MOOD_EMOJI[Math.round(d.mood.avg)]} ${esc(I.moodLabel(d.mood.avg))}</span></div>
+    </div>`;
+  const tagLine = I.tagSentence(d.tags) ? `<p class="small muted tagline">${esc(I.tagSentence(d.tags))}</p>` : '';
+  const buttons = `<div class="row between">
+      <button class="btn secondary" data-act="openReel" data-day="${k}">🎬 ${final ? 'Day video' : 'Day so far video'}</button>
       <button class="btn link" data-act="copyClaude" data-kind="day" data-day="${k}">Copy for Claude</button>
-    </div>
+    </div>`;
+  if (!final) {
+    const done = d.items.slice(0, 6);
+    return `<div class="card daycard" aria-label="Your day so far">
+      <div class="row between"><h2>Your day so far</h2><span class="source">On-device</span></div>
+      ${done.length ? `<h3 class="sub">Done so far</h3><ul class="sofar">${done.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p class="muted small">Nothing done yet. Say what you did and it shows up here.</p>'}
+      ${glance}${moodStrip(list)}${tagLine}
+      <p class="lockin small">🔒 Your summary and top 3 lock in at ${cutoffLabel()}, when the day is done.</p>
+      ${buttons}
+    </div>`;
+  }
+  return `<div class="card daycard" aria-label="Your day">
+    <div class="row between"><h2>Your day</h2><span class="source">${isWrapped(k) ? '🌙 Wrapped up' : 'On-device'}</span></div>
+    <p class="summary">${esc(d.summary)}</p>
+    ${d.top3.length ? `<h3 class="sub">Top 3</h3><ol class="top3">${d.top3.map(t => `<li><b>${t.pinned ? '★ ' : ''}${esc(t.text)}</b> <span class="muted small">${esc(t.why)}</span></li>`).join('')}</ol>` : ''}
+    ${glance}${moodStrip(list)}${tagLine}
+    ${d.enough ? '' : '<p class="muted small">Add a few more updates for a fuller summary.</p>'}
+    ${today && isWrapped(k) && wrapStreak() > 1 ? `<p class="small">🌙 ${wrapStreak()} evenings in a row</p>` : ''}
+    ${buttons}
   </div>`;
+}
+
+function wrapCardHTML(k, list) {
+  if (k !== todayKey() || !list.length || !isFinal(k) || isWrapped(k) || wrapQ) return '';
+  const s = wrapStreak();
+  return `<div class="card wrapcard">
+    <h2>🌙 Wrap up your day</h2>
+    <p class="muted small">Two minutes: check your top 3, answer one question, then watch your day video.${s ? ` You're on ${s} evening${s === 1 ? '' : 's'} in a row.` : ''}</p>
+    <div class="row end"><button class="btn" data-act="wrapStart">Start wrap-up</button></div>
+  </div>`;
+}
+
+function loopsCardHTML(k) {
+  if (k !== todayKey()) return '';
+  const loops = openLoopsNow().reverse(); // newest first
+  if (!loops.length) return '';
+  const t = todayKey();
+  const when = (day) => day === t ? 'today' : day === addDays(t, -1) ? 'yesterday' : prettyDate(day);
+  const shown = loops.slice(0, 6);
+  return `<div class="card loopscard">
+    <div class="row between"><h2>Open loops</h2><span class="muted small">${loops.length} to do</span></div>
+    <p class="muted small">Things you said you need to do. Tap ✓ when done.</p>
+    <ul class="loops">${shown.map(l => {
+      const hint = loopHint(l);
+      return `<li>
+        <div class="lt"><b>${esc(l.text)}</b> <span class="muted small">said ${esc(when(l.day))}</span>
+          ${hint ? `<div class="small hint">Looks done: “${esc(hint)}”</div>` : ''}</div>
+        <button class="iconbtn ok" data-act="loopDone" data-key="${esc(l.key)}" aria-label="Mark ${esc(l.text)} done">✓</button>
+        <button class="iconbtn" data-act="loopDrop" data-key="${esc(l.key)}" aria-label="Remove ${esc(l.text)} from the list">✕</button>
+      </li>`;
+    }).join('')}</ul>
+    ${loops.length > shown.length ? `<p class="muted small">And ${loops.length - shown.length} more.</p>` : ''}
+  </div>`;
+}
+
+function onThisDayHTML(k) {
+  if (k !== todayKey()) return '';
+  const list = onThisDay(k);
+  if (!list.length) return '';
+  return `<div class="card otd">
+    <h2>On this day</h2>
+    ${list.map(x => {
+      const d = digestFor(x.day, x.list);
+      const gist = d.top3.length ? d.top3.map(t => t.text).join(', ') : x.list[0].text;
+      return `<div class="otd-row"><div><span class="small muted">${x.label}, ${esc(longDate(x.day))}</span>
+        <p class="gist">${MOOD_EMOJI[Math.round(d.mood.avg)]} ${esc(gist.length > 110 ? gist.slice(0, 107) + '…' : gist)}</p></div>
+        <button class="btn link" data-act="openDay" data-day="${x.day}">Open</button></div>`;
+    }).join('')}
+  </div>`;
+}
+
+// A nudge for the weekly story on the first two days of a new week.
+function storyBannerHTML(k) {
+  if (k !== todayKey()) return '';
+  const cur = I.periodRange('week', k, weekStart()).start;
+  if (daysBetween(cur, k) > 1) return '';
+  const prev = addDays(cur, -7);
+  if (meta.storySeen === prev) return '';
+  if (!entries.some(e => { const d = entryDay(e); return d >= prev && d < cur; })) return '';
+  return `<div class="banner story row between"><span>📖 Your week story is ready.</span>
+    <span class="row"><button class="btn" data-act="openStory" data-day="${prev}">Watch</button>
+    <button class="btn link" data-act="storyDismiss" data-day="${prev}" aria-label="Dismiss">✕</button></span></div>`;
 }
 
 function renderToday() {
@@ -654,7 +905,8 @@ function renderToday() {
     <div class="card recorder">
       <button class="mic${voice.want ? ' on' : ''}" id="mic" data-act="mic" aria-label="${voice.want ? 'Stop listening' : (keyboardMode() ? 'Talk with the keyboard mic' : 'Start talking')}">${voice.want ? STOP_SVG : MIC_SVG}</button>
       <p class="mic-label" id="micLabel">${voice.want ? 'Listening. Tap to stop.' : (draft ? 'Tap to add more' : 'Tap and talk')}</p>
-      <p class="muted small mic-hint">${hint}</p>
+      ${wrapQ && k === t ? `<div class="wrapq"><p class="small muted">🌙 One question to end your day</p><p class="q">${esc(wrapQ.q)}</p>
+        <div class="row end"><button class="btn link" data-act="wrapSkip">Skip</button></div></div>` : `<p class="muted small mic-hint">${hint}</p>`}
       ${voiceNoteHTML()}
       <div class="draft">
         <textarea id="draft" aria-label="Your entry" placeholder="Your words show up here. You can fix them before saving.">${esc(draft)}</textarea>
@@ -666,7 +918,11 @@ function renderToday() {
       </div>
     </div>
 
+    ${storyBannerHTML(k)}
+    ${wrapCardHTML(k, list)}
     ${dayCardHTML(k, list)}
+    ${loopsCardHTML(k)}
+    ${onThisDayHTML(k)}
 
     <div class="card">
       <div class="row between day-nav">
@@ -832,6 +1088,20 @@ function heatHTML(p) {
   <p class="muted small">Night is before 6 AM, Early 6 to 9, Morn 9 to noon, Aftn noon to 5, Eve 5 to 9, Late after 9. Numbers are entries; color is the mood at that time.</p>`;
 }
 
+function loopStats(p) {
+  const loops = loopsIn(entries.filter(e => { const d = entryDay(e); return d >= p.start && d <= p.end; }));
+  return { total: loops.length, done: loops.filter(l => l.state === 'done').length, open: loops.filter(l => !l.state) };
+}
+function loopsStatHTML(p) {
+  if (p.kind === 'year') return '';
+  const st = loopStats(p);
+  if (!st.total) return '';
+  return `<div class="card"><h2>Open loops</h2>
+    <p>You closed <b>${st.done} of ${st.total}</b> things you said you needed to do this ${p.kind}.</p>
+    ${st.open.length ? `<p class="muted small">Still open: ${esc(st.open.slice(0, 4).map(l => l.text).join(', '))}${st.open.length > 4 ? ' and more' : ''}.</p>` : ''}
+  </div>`;
+}
+
 function renderInsights() {
   $('#title').textContent = 'Insights';
   const p = I.periodDigest(entries, insightsKind, insightsAnchor, { weekStart: weekStart(), pins: meta.pins || {} });
@@ -849,13 +1119,15 @@ function renderInsights() {
       ${p.days.length ? `
         <div class="row between"><h3 class="sub">This ${insightsKind} in 3 lines</h3><span class="source">On-device</span></div>
         <div class="summary">${p.summary.map(l => `<p>${esc(l)}</p>`).join('')}</div>
-        <div class="row end"><button class="btn link" data-act="copyClaude" data-kind="${insightsKind}" data-day="${p.start}">Copy for Claude</button></div>`
+        <div class="row between">${insightsKind === 'week' ? `<button class="btn secondary" data-act="openStory" data-day="${p.start}">📖 Your week story</button>` : '<span></span>'}
+          <button class="btn link" data-act="copyClaude" data-kind="${insightsKind}" data-day="${p.start}">Copy for Claude</button></div>`
       : `<p class="muted center empty">No entries in this ${insightsKind}${atEnd ? ' yet. Talk to Daily Voice a few times and come back.' : '.'}</p>`}
     </div>
     ${p.days.length ? `
     <div class="card"><h2>Mood</h2>${moodChart(p)}
       ${p.kind === 'month' ? '<p class="muted small">Dots are days; the soft line is the 7-day average.</p>' : ''}</div>
     ${p.topItems.length ? `<div class="card"><h2>Top things</h2><ol class="top3">${p.topItems.map(t => `<li><b>${esc(t.text)}</b>${t.n > 1 ? ` <span class="muted small">${t.n} times</span>` : ''}</li>`).join('')}</ol></div>` : ''}
+    ${loopsStatHTML(p)}
     <div class="card"><h2>What you talked about</h2>${tagBars(p)}</div>
     <div class="card"><h2>Habits</h2>${habitsHTML(p) || '<p class="muted small">Nothing regular yet.</p>'}</div>
     ${p.kind !== 'year' ? `<div class="card"><h2>When you journal</h2>${heatHTML(p)}</div>` : `
@@ -887,11 +1159,30 @@ function renderSettings() {
       <h2>Insights</h2>
       <p class="muted small">Tags, mood and summaries are worked out on this phone from what you say. Nothing is sent anywhere.</p>
       <div class="row">
+        <span>Day is done at</span>
+        <div class="segs inline" role="group" aria-label="Day is done at">
+          ${[21, 22, 23].map(h => `<button class="seg${cutoffHour() === h ? ' on' : ''}" data-act="setCutoff" data-v="${h}" aria-pressed="${cutoffHour() === h}">${h - 12} PM</button>`).join('')}
+        </div>
+      </div>
+      <p class="muted small">Before this time, Today shows your day so far. After it, your summary and top 3 lock in and the wrap-up opens. Tip: an iPhone Shortcuts automation can remind you at this time (see the README).</p>
+      <div class="row">
         <span>Weeks start on</span>
         <div class="segs inline" role="group" aria-label="Week starts on">
           <button class="seg${weekStart() === 1 ? ' on' : ''}" data-act="setWeekStart" data-v="1" aria-pressed="${weekStart() === 1}">Monday</button>
           <button class="seg${weekStart() === 0 ? ' on' : ''}" data-act="setWeekStart" data-v="0" aria-pressed="${weekStart() === 0}">Sunday</button>
         </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Remembered fixes</h2>
+      <p class="muted small">When you correct a word the phone misheard, tap <b>Always fix</b> and Daily Voice fixes it in new entries too.</p>
+      ${fixesList().length ? `<ul class="fixes">${fixesList().map((f, i) => `<li><span>“${esc(f.from)}” → “${esc(f.to)}”</span>
+        <button class="iconbtn" data-act="dropFix" data-i="${i}" aria-label="Stop fixing ${esc(f.from)}">✕</button></li>`).join('')}</ul>` : '<p class="muted small">No fixes yet.</p>'}
+      <div class="row fixform">
+        <input type="text" id="fixFrom" placeholder="Heard" aria-label="Word the phone heard" autocapitalize="off">
+        <input type="text" id="fixTo" placeholder="Meant" aria-label="Word you meant" autocapitalize="off">
+        <button class="btn secondary" data-act="addFixManual">Add</button>
       </div>
     </div>
 
@@ -918,7 +1209,7 @@ function renderSettings() {
              <button class="btn danger" data-act="doWipe">Yes, delete all</button></div>`
         : '<button class="btn danger" data-act="askWipe">Delete all entries</button>'}
     </div>
-    <p class="muted small center">Daily Voice v2</p>`;
+    <p class="muted small center">Daily Voice v3</p>`;
 }
 
 // ---------- Events ----------
@@ -972,7 +1263,14 @@ document.addEventListener('click', (ev) => {
       const e = entries.find(x => x.id === id);
       const text = tidy($('#editText').value);
       if (e && text) {
-        if (text !== e.text) { e.text = text; e.editedAt = new Date().toISOString(); saveEntries(); toast('Updated'); }
+        if (text !== e.text) {
+          const fix = I.findFix(e.text, text);
+          e.text = text; e.editedAt = new Date().toISOString(); saveEntries();
+          if (fix && !fixesList().some(f => sameFix(f, fix) && f.to === fix.to)) {
+            pendingFix = fix;
+            toast(`Fixed “${fix.from}”`, { label: 'Always fix', act: 'addFix' });
+          } else toast('Updated');
+        }
       } else if (e && !text) {
         toast('An entry can\'t be empty. Use Delete instead.');
         return;
@@ -1043,7 +1341,74 @@ document.addEventListener('click', (ev) => {
       else if (list.length >= 3) { toast('You already pinned 3. Unpin one first.'); break; }
       else meta.pins[day] = list.concat(item);
       if (!meta.pins[day].length) delete meta.pins[day];
-      saveMeta(); render();
+      saveMeta(); render(); renderWrap();
+      break;
+    }
+    case 'addFix':
+      if (pendingFix) {
+        const n = addFix(pendingFix);
+        toast(`From now on “${pendingFix.from}” becomes “${pendingFix.to}”${n ? `. Fixed ${n} more entr${n === 1 ? 'y' : 'ies'}` : ''}.`);
+        pendingFix = null; render();
+      }
+      break;
+    case 'addFixManual': {
+      const from = $('#fixFrom').value.trim(), to = $('#fixTo').value.trim();
+      if (!from || !to) { toast('Fill in both words.'); break; }
+      const n = addFix({ from, to });
+      toast(n ? `Saved. Fixed ${n} entr${n === 1 ? 'y' : 'ies'}.` : 'Saved');
+      renderSettings();
+      break;
+    }
+    case 'dropFix':
+      meta.fixes = fixesList().filter((f, i) => i !== Number(b.dataset.i)); saveMeta(); renderSettings();
+      break;
+    case 'setCutoff':
+      meta.cutoff = Number(b.dataset.v); saveMeta(); renderSettings();
+      break;
+    case 'loopDone':
+      setLoop(b.dataset.key, 'done'); toast('Nice, done ✓', { label: 'Undo', act: 'loopUndo' }); lastLoop = b.dataset.key; render();
+      break;
+    case 'loopDrop':
+      setLoop(b.dataset.key, 'dismissed'); toast('Removed from open loops', { label: 'Undo', act: 'loopUndo' }); lastLoop = b.dataset.key; render();
+      break;
+    case 'loopUndo':
+      if (lastLoop) { setLoop(lastLoop, ''); lastLoop = null; render(); }
+      break;
+    case 'wrapStart':
+      openWrap();
+      break;
+    case 'wrapClose':
+      closeWrap();
+      break;
+    case 'wrapNext':
+      closeWrap();
+      viewDate = todayKey();
+      wrapQ = { day: todayKey(), q: wrapQuestion(todayKey()) };
+      renderToday();
+      window.scrollTo(0, 0);
+      break;
+    case 'wrapSkip':
+      finishWrap();
+      break;
+    case 'openStory':
+      openStory(b.dataset.day);
+      break;
+    case 'storyDismiss':
+      meta.storySeen = b.dataset.day; saveMeta(); renderToday();
+      break;
+    case 'storyNext':
+      storyGo(1);
+      break;
+    case 'storyPrev':
+      storyGo(-1);
+      break;
+    case 'storyClose':
+      closeStory();
+      break;
+    case 'storyVideo': {
+      const st = story;
+      closeStory();
+      if (st) openReel(st.start, window.Reel.planWeek(entries, st.start, st.end, I));
       break;
     }
     case 'openReel':
@@ -1096,7 +1461,8 @@ document.addEventListener('click', (ev) => {
       break;
     case 'doWipe':
       entries = [];
-      delete meta.pins;
+      delete meta.pins; delete meta.wraps; delete meta.loops; delete meta.storySeen;
+      wrapQ = null;
       saveMeta();
       saveEntries();
       setDraft('');
@@ -1146,18 +1512,20 @@ setInterval(checkNewDay, 60000);
 
 // ---------- Day video ----------
 let reel = null;
-function openReel(day) {
-  const plan = window.Reel.plan(entries, day, I);
+let lastLoop = null;
+function openReel(day, weekPlan) {
+  const plan = weekPlan || window.Reel.plan(entries, day, I);
+  const preview = !weekPlan && !isFinal(day);
   if (voice.want) stopListening();
   const box = document.createElement('div');
   box.className = 'reel-overlay';
   box.setAttribute('role', 'dialog');
-  box.setAttribute('aria-label', 'Day video');
+  box.setAttribute('aria-label', weekPlan ? 'Week video' : 'Day video');
   box.innerHTML = `<div class="reel-box">
       <canvas id="reelCanvas" aria-label="Animated stick-figure video of your day"></canvas>
       <div class="reel-bar"><span id="reelFill"></span></div>
       <p class="small reel-status" id="reelStatus" role="status">${plan.beats.length
-        ? `${plan.beats.length} scene${plan.beats.length === 1 ? '' : 's'} from your day, with sound. Tap Play.`
+        ? `${plan.beats.length} scene${plan.beats.length === 1 ? '' : 's'} from your ${weekPlan ? 'week' : preview ? 'day so far' : 'day'}, with sound. Tap Play.${preview ? ` The full day video is ready after ${cutoffLabel()}.` : ''}`
         : 'Nothing to animate yet. Say what you did today, like "took the kid to the bus stop".'}</p>
       <div class="row between">
         <button class="btn link" data-act="reelClose">Close</button>
@@ -1182,7 +1550,7 @@ async function reelPlay(record) {
   r.busy = true;
   r.box.querySelectorAll('[data-act="reelPlay"],[data-act="reelSave"],[data-act="reelShare"]').forEach(x => { x.disabled = true; });
   const status = $('#reelStatus', r.box), fill = $('#reelFill', r.box);
-  status.textContent = record ? 'Recording your video. Keep this screen open for about 30 seconds.' : 'Playing…';
+  status.textContent = record ? `Recording your video. Keep this screen open for about ${Math.round(r.plan.duration)} seconds.` : 'Playing…';
   const res = await r.player.play({ record, onProgress: (q) => { fill.style.width = (q * 100).toFixed(1) + '%'; } });
   if (reel !== r) return; // closed meanwhile
   r.busy = false;
@@ -1192,7 +1560,7 @@ async function reelPlay(record) {
   if (!record) { status.textContent = 'Want to keep it? Tap Save video.'; return; }
   if (!res.blob || !res.blob.size) { status.textContent = "The recording came out empty. Try again."; return; }
   const ext = res.type.includes('mp4') ? 'mp4' : 'webm';
-  r.file = new File([res.blob], `daily-voice-${r.plan.day}.${ext}`, { type: res.type });
+  r.file = new File([res.blob], `daily-voice-${r.plan.week ? 'week-' : ''}${r.plan.day}.${ext}`, { type: res.type });
   // iPhone only opens the share sheet straight after a tap, so the recording ends with a button to tap.
   if (navigator.canShare && navigator.canShare({ files: [r.file] })) {
     status.textContent = 'Your video is ready. Tap Save to Photos, then Save Video.';
@@ -1218,7 +1586,83 @@ async function reelShare() {
     downloadFile(reel.file);
   }
 }
-document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeReel(); });
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') { closeReel(); closeWrap(); closeStory(); }
+  else if (story && ev.key === 'ArrowRight') storyGo(1);
+  else if (story && ev.key === 'ArrowLeft') storyGo(-1);
+});
+
+// ---------- Week story (I3) ----------
+let story = null;
+function storySlides(p, st) {
+  const fmt = (k) => I.parseKey(k).toLocaleDateString(undefined, { weekday: 'long' });
+  const slides = [];
+  slides.push(`<div class="slide title"><p class="eyebrow">Your week</p><h2>${esc(periodTitle(p))}</h2>
+    <p class="big">${p.entries} update${p.entries === 1 ? '' : 's'} on ${p.days.length} day${p.days.length === 1 ? '' : 's'}</p>
+    <p class="muted small">Tap the right side to go on.</p></div>`);
+  slides.push(`<div class="slide"><p class="eyebrow">In 3 lines</p>${p.summary.map(l => `<p>${esc(l)}</p>`).join('')}</div>`);
+  const best = p.best || p.days[0];
+  const bd = digestFor(best.day);
+  slides.push(`<div class="slide"><p class="eyebrow">Best moment</p><h2>${MOOD_EMOJI[Math.round(best.mood.avg)]} ${esc(fmt(best.day))}</h2>
+    <p>${esc(bd.top3.length ? bd.top3.map(t => t.text).join(', ') : bd.summary)}</p></div>`);
+  if (p.worst && p.worst.day !== best.day && p.worst.mood.avg < best.mood.avg) {
+    const wd = digestFor(p.worst.day);
+    slides.push(`<div class="slide"><p class="eyebrow">Toughest day</p><h2>${MOOD_EMOJI[Math.round(p.worst.mood.avg)]} ${esc(fmt(p.worst.day))}</h2>
+      <p>${esc(wd.summary)}</p><p class="muted small">You got through it.</p></div>`);
+  }
+  if (p.topItems.length) slides.push(`<div class="slide"><p class="eyebrow">Top things</p><ol class="top3">${p.topItems.slice(0, 5).map(t => `<li><b>${esc(t.text)}</b>${t.n > 1 ? ` <span class="muted small">${t.n} times</span>` : ''}</li>`).join('')}</ol></div>`);
+  slides.push(`<div class="slide"><p class="eyebrow">Mood</p>${moodChart(p)}</div>`);
+  const habits = habitsHTML(p);
+  if (habits) slides.push(`<div class="slide"><p class="eyebrow">Habits</p>${habits}</div>`);
+  if (st.total) slides.push(`<div class="slide"><p class="eyebrow">Open loops</p><h2>${st.done} of ${st.total} closed</h2>
+    ${st.open.length ? `<p class="muted">Still open: ${esc(st.open.slice(0, 4).map(l => l.text).join(', '))}</p>` : '<p>All done. 🎉</p>'}</div>`);
+  slides.push(`<div class="slide title"><p class="eyebrow">The end</p><h2>Watch your week</h2>
+    <p class="muted">A stick-figure video with the best moment of each day.</p>
+    <button class="btn" data-act="storyVideo">🎬 Week video</button></div>`);
+  return slides;
+}
+function openStory(anchor) {
+  const p = I.periodDigest(entries, 'week', anchor, { weekStart: weekStart(), pins: meta.pins || {} });
+  if (!p.days.length) { toast('No entries that week.'); return; }
+  if (voice.want) stopListening();
+  closeStory();
+  meta.storySeen = p.start; saveMeta();
+  const box = document.createElement('div');
+  box.className = 'reel-overlay';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', 'Your week story');
+  document.body.appendChild(box);
+  story = { box, slides: storySlides(p, loopStats(p)), i: 0, start: p.start, end: p.end };
+  box.addEventListener('click', (ev) => {
+    if (ev.target.closest('button')) return;
+    const r = box.querySelector('.reel-box').getBoundingClientRect();
+    if (ev.target.closest('.reel-box')) storyGo(ev.clientX > r.left + r.width / 3 ? 1 : -1);
+  });
+  renderStory();
+}
+function renderStory() {
+  if (!story) return;
+  const { slides, i } = story;
+  story.box.innerHTML = `<div class="reel-box sheet storybox">
+    <div class="dots-row" aria-hidden="true">${slides.map((_, j) => `<i class="${j <= i ? 'on' : ''}"></i>`).join('')}</div>
+    ${slides[i]}
+    <div class="row between">
+      <button class="btn link" data-act="storyClose">Close</button>
+      <div class="row">
+        <button class="btn secondary" data-act="storyPrev" ${i === 0 ? 'disabled' : ''} aria-label="Back">‹</button>
+        <button class="btn" data-act="storyNext" ${i === slides.length - 1 ? 'disabled' : ''} aria-label="Next">›</button>
+      </div>
+    </div>
+  </div>`;
+}
+function storyGo(n) {
+  if (!story) return;
+  story.i = Math.max(0, Math.min(story.slides.length - 1, story.i + n));
+  renderStory();
+}
+function closeStory() {
+  if (story) { story.box.remove(); story = null; }
+}
 
 // ---------- Copy for Claude ----------
 async function copyForClaude(kind, day) {

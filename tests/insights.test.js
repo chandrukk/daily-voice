@@ -206,3 +206,48 @@ test('copy for Claude: very long periods use day digests', () => {
   assert.match(p, /Daily summaries, made by the app/);
   assert.ok(p.length < 20000);
 });
+
+// ---------- Open loops, fixes, plain labels ----------
+test('open loops: "need to" and friends become short to-dos', () => {
+  assert.deepEqual(I.openLoops('I need to call the dentist tomorrow.'), ['Call the dentist']);
+  const l = I.openLoops("Don't forget to pay the water bill. I have to finish the slides but I'm tired.");
+  assert.ok(l.includes('Pay the water bill'), l.join('|'));
+  assert.ok(l.includes('Finish the slides'), l.join('|'));
+});
+
+test('open loops: feelings and rest are not to-dos', () => {
+  assert.deepEqual(I.openLoops('I need to relax. I should sleep early.'), []);
+  assert.deepEqual(I.openLoops('Went for a walk.'), []);
+});
+
+test('open loops: a later "done" item closes the loop', () => {
+  assert.ok(I.loopClosedBy('Call the dentist', 'Called the dentist'));
+  assert.ok(I.loopClosedBy('Pay the water bill', 'Paid the water bill'));
+  assert.ok(!I.loopClosedBy('Call the dentist', 'Walked the dog'));
+});
+
+test('fixes: a correction is found and applied as whole words', () => {
+  const f = I.findFix('Took my anger kit to the soccer class.', 'Took my younger kid to the soccer class.');
+  assert.deepEqual(f, { from: 'anger kit', to: 'younger kid' });
+  assert.equal(I.applyFixes('Dropped the Anger kit at school', [f]), 'Dropped the younger kid at school');
+  assert.equal(I.applyFixes('The danger kitchen', [f]), 'The danger kitchen');
+  assert.equal(I.findFix('same text', 'same text'), null);
+  assert.equal(I.findFix('a b c d e f', 'g h i j k l'), null); // a rewrite, not a mishearing
+});
+
+test('plain labels: tag counts read as a sentence', () => {
+  assert.equal(I.tagSentence([{ tag: 'Family', count: 5 }, { tag: 'Work', count: 4 }, { tag: 'Chores', count: 1 }]),
+    'You talked about family in 5 updates, work in 4 and chores in 1.');
+  assert.equal(I.tagSentence([{ tag: 'Other', count: 2 }]), '');
+});
+
+test('top 3: a loop you closed can make the list', () => {
+  const list = [entry('Watched TV', at(20))];
+  const t = I.topThree(list, [], [{ text: 'Call the dentist', why: 'closed an open loop' }]);
+  assert.equal(t[0].text, 'Call the dentist');
+  assert.equal(t[0].why, 'closed an open loop');
+});
+
+test('Reflection is a known tag, so wrap-up answers survive a restore', () => {
+  assert.ok(I.TAG_NAMES.includes('Reflection'));
+});

@@ -36,7 +36,8 @@
     { name: 'Feelings', words: ['feel\\w*', 'felt', 'mood', 'happy', 'sad', 'stress\\w*', 'anxious', 'anxiety', 'grateful', 'thankful',
       'angry', 'upset', 'frustrat\\w*', 'lonely', 'excited', 'worried', 'overwhelm\\w*', 'proud', 'calm', 'motivated', 'emotional', 'cry\\w*', 'cried'] }
   ];
-  const TAG_NAMES = TAGS.map(t => t.name).concat('Other');
+  // Reflection is only set by the evening wrap-up, never guessed.
+  const TAG_NAMES = TAGS.map(t => t.name).concat('Reflection', 'Other');
   const TAG_RE = TAGS.map(t => ({ name: t.name, re: new RegExp('\\b(' + t.words.join('|') + ')\\b', 'i') }));
 
   function autoTags(text) {
@@ -211,6 +212,77 @@
     return out;
   }
 
+  // ---------- Open loops: things you said you'd do ----------
+  const LOOP_RE = /\b(?:i\s+)?(?:really\s+|still\s+|also\s+)?(?:need to|needs to|have to|has to|got to|gotta|must|should|don't forget to|do not forget to|dont forget to|remember to|remind me to|plan to|planning to|i'll|i will|tomorrow i'll|tomorrow i will|i'm going to|i am going to)\s+([a-z][^.!?;,]*)/gi;
+  const NOT_TASK = /^(be|feel|go to (bed|sleep)|sleep|relax|rest|chill|take it easy|think|see|say|get some sleep)\b/i;
+  function openLoops(text) {
+    const out = [];
+    const seen = new Set();
+    const t = String(text || '').replace(/[’]/g, "'");
+    let m;
+    LOOP_RE.lastIndex = 0;
+    while ((m = LOOP_RE.exec(t)) !== null) {
+      let phrase = m[1].split(/\s+(?:and then|then|but|because|so that|before|after|which)\s+/i)[0];
+      const ws = phrase.trim().split(/\s+/);
+      if (ws.length < 2 || NOT_TASK.test(phrase)) continue;
+      while (ws.length > 1 && /^(tomorrow|today|tonight|later|soon|asap|morning|evening|week|weekend|next|this|first|thing)$/i.test(ws[ws.length - 1].replace(/[^a-z]/gi, ''))) ws.pop();
+      phrase = trimTail(ws.slice(0, 8));
+      const k = itemKey(phrase);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(capFirst(phrase));
+    }
+    return out;
+  }
+  // Does a thing you did ("Called the dentist") close a loop ("Call the dentist")?
+  const STOP = new Set(['the', 'a', 'an', 'my', 'our', 'to', 'for', 'of', 'and', 'with', 'at', 'on', 'in', 'up', 'some', 'this', 'that', 'it', 'his', 'her', 'their']);
+  const IRREG = { paid: 'pay', bought: 'buy', sent: 'send', made: 'make', took: 'take', went: 'go', wrote: 'write', ran: 'run',
+    got: 'get', met: 'meet', did: 'do', done: 'do', gave: 'give', fed: 'feed', drove: 'drive', brought: 'bring', told: 'tell',
+    found: 'find', left: 'leave', spoke: 'speak', taught: 'teach', built: 'build', kept: 'keep', ate: 'eat', swam: 'swim' };
+  const stem = (w) => (IRREG[w] || w).replace(/(ing|ed|es|s)$/, '').replace(/(.)\1$/, '$1');
+  function contentWords(s) { return words(s).slice(1).filter(w => !STOP.has(w) && w.length > 2).map(stem); }
+  function loopClosedBy(loop, item) {
+    const a = contentWords(loop), b = new Set(contentWords(item));
+    if (!a.length || !b.size) return false;
+    const hit = a.filter(w => b.has(w)).length;
+    const verbA = stem(words(loop)[0] || ''), verbB = stem(words(item)[0] || '');
+    const verbOk = verbA === verbB || verbA.slice(0, 3) === verbB.slice(0, 3) || ['do', 'finish', 'complet', 'get', 'handl', 'sort'].includes(verbB);
+    return hit / a.length >= 0.5 && (verbOk || hit / a.length === 1);
+  }
+
+  // ---------- Remembered corrections ----------
+  const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function applyFixes(text, fixes) {
+    let t = String(text || '');
+    (fixes || []).forEach(f => {
+      if (!f || !f.from || !f.to) return;
+      t = t.replace(new RegExp('(^|[^\\w\'])' + reEsc(f.from).replace(/\s+/g, '\\s+') + '(?![\\w\'])', 'gi'), (m, pre) => pre + f.to);
+    });
+    return t;
+  }
+  // What changed between two versions of an entry? Returns { from, to } for one short phrase, or null.
+  function findFix(before, after) {
+    const a = String(before || '').replace(/[.!?]$/, '').split(/\s+/), b = String(after || '').replace(/[.!?]$/, '').split(/\s+/);
+    const norm = (w) => w.toLowerCase().replace(/[^\w']/g, '');
+    let i = 0;
+    while (i < a.length && i < b.length && norm(a[i]) === norm(b[i])) i++;
+    let j = 0;
+    while (j < a.length - i && j < b.length - i && norm(a[a.length - 1 - j]) === norm(b[b.length - 1 - j])) j++;
+    const from = a.slice(i, a.length - j).join(' ').replace(/^[^\w']+|[^\w']+$/g, '');
+    const to = b.slice(i, b.length - j).join(' ').replace(/^[^\w']+|[^\w']+$/g, '');
+    if (!from || !to || from.toLowerCase() === to.toLowerCase()) return null;
+    if (from.split(/\s+/).length > 4 || to.split(/\s+/).length > 4) return null;
+    return { from, to };
+  }
+
+  // "You talked about family in 5 updates, work in 4 and chores in 1."
+  function tagSentence(tags, max) {
+    const list = tags.filter(t => t.tag !== 'Other').slice(0, max || 3);
+    if (!list.length) return '';
+    const parts = list.map((t, i) => `${t.tag.toLowerCase()} in ${t.count}${i === 0 ? ` update${t.count === 1 ? '' : 's'}` : ''}`);
+    return `You talked about ${listJoin(parts)}.`;
+  }
+
   // ---------- Entries ----------
   // An entry may carry the user's own choices: e.tags (array) and e.mood (-2..2). Those win.
   const memo = new Map();
@@ -247,8 +319,10 @@
   const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
   // Pick the top 3 of a day. pins: item texts the user chose; they come first.
-  function topThree(dayEntries, pins) {
+  // extra: [{ text, why }] such as loops you closed that day; they rank like strong items.
+  function topThree(dayEntries, pins, extra) {
     const cands = new Map();
+    (extra || []).forEach(x => cands.set(itemKey(x.text), { text: x.text, score: 2.2, why: [x.why || 'you got it done'], times: 1, ts: x.ts || '', tags: [] }));
     const sorted = dayEntries.slice().sort((a, b) => a.ts.localeCompare(b.ts));
     sorted.forEach(e => {
       const a = analyze(e);
@@ -315,10 +389,11 @@
     const series = analyzed.map(a => a.mood);
     const avg = series.reduce((s, v) => s + v, 0) / series.length;
     const wordsTotal = analyzed.reduce((s, a) => s + a.words, 0);
-    const top3 = topThree(list, opts.pins);
+    const top3 = topThree(list, opts.pins, opts.extra);
     const items = [];
     const seen = new Set();
     analyzed.forEach(a => a.items.forEach(i => { const k = itemKey(i); if (!seen.has(k)) { seen.add(k); items.push(i); } }));
+    (opts.extra || []).forEach(x => { const k = itemKey(x.text); if (!seen.has(k)) { seen.add(k); items.push(x.text); } });
 
     // Crisp summary, built from the pieces above.
     const size = list.length >= 6 || wordsTotal >= 250 ? 'A full day' : list.length >= 3 ? 'A steady day' : 'A quiet day';
@@ -515,7 +590,7 @@
       `## ${fmtDay(d.day)}\n${d.summary}\nTags: ${d.tags.map(t => t.tag).join(', ')}. Mood: ${moodLabel(d.mood.avg)}.`)).join('\n');
   }
 
-  const api = { TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+  const api = { openLoops, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
     periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Insights = api;

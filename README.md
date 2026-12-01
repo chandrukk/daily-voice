@@ -4,16 +4,20 @@ A personal voice journal for iPhone. Tap the mic and talk about your day: chores
 
 **Your data stays on your device.** Entries are saved only in your browser's local storage. Nothing is sent to a server, and nothing personal is stored in this repository. (Voice typing uses Apple's built-in speech recognition, the same one the keyboard mic uses.)
 
-## What it does (v2)
+## What it does (v3)
 
 | Area | What you get |
 | --- | --- |
 | Today | Big mic button, live words as you talk, edit before saving, and the day's timeline. Each entry gets **tags** (Work, Chores, Family, Exercise…), a **mood** worked out from your words, and the **things you did**, all changeable with one tap |
-| Day at a glance | A crisp 3-sentence **summary of the day**, your **top 3** (pin your own with ☆), the mood through the day, and **Copy for Claude** for a deeper read |
+| Your day | Before 9 PM: **your day so far** (things done, mood through the day). After 9 PM: a crisp 3-sentence **summary**, your **top 3** (pin your own with ☆), and **Copy for Claude** for a deeper read. The time is a setting (9, 10 or 11 PM) |
+| Evening wrap-up | 🌙 After the cutoff: check your top 3, answer one question by voice (saved as a Reflection), then watch your day video. Counts evenings in a row |
+| Open loops | Things you said you need to do ("I need to call the dentist") show up with ✓ and ✕. When a later entry says you did it, the app points it out. Closed loops can make the top 3 |
+| Looking back | **On this day** (a week, a month and a year ago) and a tappable **week story** that ends with a 45-second week video |
+| Remembered fixes | Fix a misheard word once ("anger kit" → "younger kid"), tap **Always fix**, and new entries get fixed too |
 | Day video | 🎬 A funny ~30-second **stick-figure video** of the day (midnight to 11 PM), with music and jingles. Save it to Photos |
 | History | Every entry grouped by day with a one-line gist, search, and filters by tag, mood and date |
 | Insights | Week, month and year views: summary in 3 lines, mood chart, top things, what you talked about, habits, and when you journal |
-| Settings | Save and restore backups, Export CSV (with tags, mood and things done), week start, and Delete all, with Undo for single deletes |
+| Settings | Save and restore backups, Export CSV (with tags, mood and things done), when the day is done, week start, remembered fixes, and Delete all, with Undo for single deletes |
 
 Everything above runs on the phone. Nothing is sent anywhere. Plans and next steps are in [docs/BACKLOG.md](docs/BACKLOG.md).
 
@@ -23,6 +27,15 @@ Open the GitHub Pages link: https://chandrukk.github.io/daily-voice/
 
 - **iPhone:** open in Safari, tap Share, then **Add to Home Screen**. The first time you tap the mic, tap Allow for the microphone and speech recognition.
 - If voice typing isn't offered, tap the text box and use the mic on the iPhone keyboard instead.
+
+## A 9 PM reminder (iPhone Shortcuts)
+
+Web apps can't schedule their own notifications on iPhone, so set this up once:
+
+1. Open the **Shortcuts** app, tap **Automation**, then **+** and **Time of Day**.
+2. Pick **9:00 PM** (or your cutoff time), **Daily**, and **Run Immediately**.
+3. Add the action **Open URLs** with `https://chandrukk.github.io/daily-voice/` (or **Open App** if you prefer a notification first, choose **Run After Confirmation**).
+4. Tap **Done**. At 9 PM your phone opens Daily Voice, ready for the wrap-up.
 
 ## Run locally
 
@@ -53,6 +66,6 @@ Then open http://localhost:8000.
 
 ## Backup format
 
-`{ "app": "daily-voice", "version": 2, "exportedAt": "...", "entries": [ { "id", "ts", "text", "editedAt?", "tags?", "mood?" } ], "pins": { "YYYY-MM-DD": ["..."] } }`
+`{ "app": "daily-voice", "version": 3, "exportedAt": "...", "entries": [ { "id", "ts", "text", "editedAt?", "tags?", "mood?" } ], "pins": { "YYYY-MM-DD": ["..."] }, "fixes": [ { "from", "to" } ], "wraps": { "YYYY-MM-DD": true }, "loops": { "<entryId>|<item>": { "state": "done|dismissed", "at" } }, "settings": { "cutoff", "weekStart" } }`
 
-`tags` and `mood` are only stored when you changed them by hand. Version 1 backups still restore.
+`tags` and `mood` are only stored when you changed them by hand. Open loops themselves are worked out from the text; only what you did with them is stored. Version 1 and 2 backups still restore.

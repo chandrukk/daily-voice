@@ -41,7 +41,10 @@ function seed() {
     if (i % 2) mk(i, 18, 30, 'Went for an evening walk, great mood now.');
     else mk(i, 21, 0, 'Did the dishwasher and laundry. Feeling tired.');
   }
+  mk(2, 12, 0, 'I need to call the dentist tomorrow. Took my anger kit to the park.');
+  mk(1, 12, 0, 'Called the dentist and booked a cleaning.');
   mk(0, 7, 45, 'Took the kid to the bus stop. Hard day ahead at work, a bit stressed.');
+  mk(0, 9, 0, 'Took my anger kit to the soccer class.');
   mk(0, 12, 5, 'Finally finished the quarterly report, big relief and proud of it.');
   mk(0, 20, 10, 'Cooked dinner and watched a movie with my wife. Relaxing evening.');
   return out;
@@ -55,10 +58,27 @@ page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 
+// Fixed clock: first the afternoon (day so far), then the evening (after the 9 PM cutoff).
+const now = new Date();
+const atHour = (h, m = 0) => new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
+await page.clock.setFixedTime(atHour(14));
 await page.goto(base);
 await page.evaluate((entries) => { localStorage.setItem('dv.entries', JSON.stringify(entries)); localStorage.setItem('dv.meta', JSON.stringify({ lastBackup: new Date().toISOString() })); }, seed());
 await page.reload();
 if (shots) await mkdir(shots, { recursive: true });
+
+// Before the cutoff: "day so far", no top 3 yet, plain labels
+const sofar = page.locator('.daycard');
+check(/Your day so far/.test(await sofar.locator('h2').innerText()), 'before 9 PM the card says "Your day so far"');
+check(await sofar.locator('.top3').count() === 0 && /lock in at 9 PM/.test(await sofar.innerText()), 'top 3 waits for the cutoff');
+check(await sofar.locator('.sofar li').count() >= 2, 'done-so-far list shows');
+check(await sofar.locator('.ms').count() >= 2, 'mood through the day shows emoji with times');
+check(/^You talked about .+ in \d+ update/.test(await sofar.locator('.tagline').innerText()), 'tags read as a sentence');
+check(await page.locator('.wrapcard').count() === 0, 'no wrap-up before the cutoff');
+if (shots) await page.screenshot({ path: `${shots}/today-sofar.png`, fullPage: true });
+
+await page.clock.setFixedTime(atHour(21, 30));
+await page.reload();
 
 // Today: day card
 const card = page.locator('.daycard');
@@ -67,8 +87,35 @@ const summary = await card.locator('.summary').innerText();
 check(/day, mostly/.test(summary) && /Main things:/.test(summary), `crisp summary: "${summary}"`);
 check(await card.locator('.top3 li').count() === 3, 'top 3 has three items');
 check(/finished the quarterly report/i.test(await card.locator('.top3 li').first().innerText()), 'the called-out report is #1');
-check(await page.locator('.entry .chip.mood').count() === 3, 'each entry shows a mood chip');
+check(await page.locator('.entry .chip.mood').count() === 4, 'each entry shows a mood chip');
+check(/Your day$/.test(await card.locator('h2').innerText()), 'after 9 PM the card says "Your day"');
+check(await page.locator('.wrapcard').count() === 1, 'wrap-up card shows after the cutoff');
+check(/A week ago/.test(await page.locator('.otd').innerText()), 'On this day shows a week ago');
 if (shots) await page.screenshot({ path: `${shots}/today.png`, fullPage: true });
+
+// Open loops: "need to call the dentist" with a hint from the next day
+const loops = page.locator('.loopscard');
+check(/Call the dentist/.test(await loops.innerText()), 'open loop found from "I need to"');
+check(/Looks done: .Called the dentist/.test(await loops.innerText()), 'a later entry hints the loop is done');
+if (shots) await loops.screenshot({ path: `${shots}/loops.png` });
+await loops.locator('[data-act="loopDone"]').first().click();
+check(await page.locator('.loopscard').count() === 0, 'tapping ✓ closes the loop');
+check(/Call the dentist/.test(await card.locator('.top3').innerText()), 'a closed loop can join the top 3');
+await page.locator('.toast [data-act="loopUndo"]').click();
+check(await page.locator('.loopscard').count() === 1, 'Undo reopens the loop');
+
+// Remembered fixes: correct once, tap Always fix
+const kit = page.locator('.entry', { hasText: 'anger kit' }).first();
+await kit.locator('[data-act="edit"]').click();
+await page.fill('#editText', 'Took my younger kid to the soccer class.');
+await page.click('[data-act="saveEdit"]');
+check(/Fixed “anger kit”/.test(await page.locator('#toast').innerText()), 'edit offers Always fix');
+await page.locator('.toast [data-act="addFix"]').click();
+const fixed = await page.evaluate(() => JSON.parse(localStorage.getItem('dv.entries')).filter(e => /younger kid/.test(e.text)).length);
+check(fixed === 2, 'the fix is applied to the other entry that had it');
+await page.fill('#draft', 'Picked up the anger kit from practice.');
+await page.click('#saveEntry');
+check(await page.locator('.entry', { hasText: 'Picked up the younger kid' }).count() === 1, 'new entries get the fix on save');
 
 // Pin an item to the top 3
 await page.locator('.chip.done', { hasText: 'Cooked dinner' }).click();
@@ -146,7 +193,40 @@ check(csv.startsWith('date,time,weekday,hour,words,tags,mood_score,mood_label,th
 const dl2 = page.waitForEvent('download');
 await page.click('[data-act="backup"]');
 const backup = JSON.parse(await readFile(await (await dl2).path(), 'utf8'));
-check(backup.version === 2 && backup.entries.some(e => e.tags && e.tags.includes('Social')), 'backup v2 keeps your own tags');
+check(backup.version === 3 && backup.entries.some(e => e.tags && e.tags.includes('Social')), 'backup keeps your own tags');
+check(backup.fixes.length === 1 && backup.wraps && backup.loops, 'backup keeps fixes, wrap-ups and loops');
+await page.click('[data-act="setCutoff"][data-v="22"]');
+check(await page.evaluate(() => JSON.parse(localStorage.getItem('dv.meta')).cutoff === 22), 'cutoff setting saved');
+check(/“anger kit” → “younger kid”/.test(await page.locator('.fixes').innerText()), 'Settings lists remembered fixes');
+if (shots) await page.screenshot({ path: `${shots}/settings.png`, fullPage: true });
+await page.click('[data-act="setCutoff"][data-v="21"]');
+
+// Evening wrap-up: top 3, one question, answer, then the video
+await page.click('.tabbar [data-tab="today"]');
+await page.click('[data-act="wrapStart"]');
+check(await page.locator('.reel-overlay .top3 li').count() === 3, 'wrap-up shows the top 3');
+if (shots) await page.screenshot({ path: `${shots}/wrap.png` });
+await page.click('[data-act="wrapNext"]');
+check(await page.locator('.wrapq .q').count() === 1, 'wrap-up question shows above the mic');
+if (shots) await page.screenshot({ path: `${shots}/wrap-question.png` });
+await page.fill('#draft', 'Grateful for a calm dinner with my wife.');
+await page.click('#saveEntry');
+check(await page.locator('.reel-overlay canvas').count() === 1, 'answering opens the day video');
+await page.click('[data-act="reelClose"]');
+check(await page.locator('.entry', { hasText: 'Grateful' }).locator('.chip.tag', { hasText: 'Reflection' }).count() === 1, 'the answer is tagged Reflection');
+check(await page.locator('.wrapcard').count() === 0 && /Wrapped up/.test(await card.innerText()), 'day shows as wrapped');
+
+// Week story from Insights
+await page.click('.tabbar [data-tab="insights"]');
+await page.click('[data-act="insKind"][data-kind="week"]');
+await page.click('[data-act="openStory"]');
+check(await page.locator('.storybox .slide').count() === 1, 'week story opens');
+if (shots) await page.screenshot({ path: `${shots}/story.png` });
+for (let i = 0; i < 12 && await page.locator('[data-act="storyNext"]').isEnabled(); i++) await page.click('[data-act="storyNext"]');
+await page.click('[data-act="storyVideo"]');
+check(/scenes? from your week/.test(await page.locator('#reelStatus').innerText()), 'week video has a scene per day');
+if (shots) await page.screenshot({ path: `${shots}/week-reel.png` });
+await page.click('[data-act="reelClose"]');
 
 // Day video: open, play a moment, record the whole thing
 await page.click('.tabbar [data-tab="today"]');
