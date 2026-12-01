@@ -75,6 +75,11 @@ check(await sofar.locator('.sofar li').count() >= 2, 'done-so-far list shows');
 check(await sofar.locator('.ms').count() >= 2, 'mood through the day shows emoji with times');
 check(/^You talked about .+ in \d+ update/.test(await sofar.locator('.tagline').innerText()), 'tags read as a sentence');
 check(await page.locator('.wrapcard').count() === 0, 'no wrap-up before the cutoff');
+// Leave the app open (or come back to it) across the cutoff: the card updates without a reload.
+await page.clock.setFixedTime(atHour(21, 5));
+await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+check(/Your day$/.test(await page.locator('.daycard h2').innerText()) && await page.locator('.wrapcard').count() === 1,
+  'coming back after 9 PM switches to "Your day" and the wrap-up');
 if (shots) await page.screenshot({ path: `${shots}/today-sofar.png`, fullPage: true });
 
 await page.clock.setFixedTime(atHour(21, 30));
@@ -142,6 +147,10 @@ await page.locator('.daycard [data-act="dayEdit"]').click();
 await page.fill('#editTop2', 'Movie night with my wife');
 await page.click('[data-act="dayEditSave"]');
 check(/Movie night/.test(await page.locator('.daycard .top3').innerText()), 'editing only one top-3 line keeps it');
+await page.locator('.daycard [data-act="dayEdit"]').click();
+await page.click('[data-act="dayEditSave"]');
+check(await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('dv.meta')).dayEdits).every(e => !e.summary)),
+  'saving again without changes keeps the summary automatic');
 await page.locator('.daycard [data-act="dayEdit"]').click();
 await page.click('[data-act="dayEditReset"]');
 

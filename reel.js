@@ -566,12 +566,14 @@
   function player(canvas, plan) {
     canvas.width = W; canvas.height = H;
     const c = canvas.getContext('2d');
-    let raf = 0, audio = null, stopped = false;
+    let raf = 0, audio = null, stopped = false, rec = null;
     drawFrame(c, plan, 0.9);
 
     function stop() {
       stopped = true;
       cancelAnimationFrame(raf);
+      // Closing mid-recording: end the recorder too, so it doesn't keep running in the background.
+      if (rec && rec.state !== 'inactive') { try { rec.stop(); } catch (e) { /* already stopped */ } }
       if (audio) { try { audio.ac.close(); } catch (e) { /* already closed */ } audio = null; }
     }
 
@@ -580,7 +582,8 @@
       opts = opts || {};
       stop(); stopped = false;
       audio = makeAudio(plan);
-      let rec = null, chunks = [], mime = null;
+      rec = null;
+      let chunks = [], mime = null;
       let done;
       const finished = new Promise(r => { done = r; });
       const startAt = () => (audio ? audio.ac.currentTime : performance.now() / 1000);
