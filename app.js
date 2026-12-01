@@ -1383,11 +1383,15 @@ document.addEventListener('click', (ev) => {
     case 'dayEditSave': {
       const k = b.dataset.day;
       const auto = I.dayDigest(entriesOn(k), { pins: pinsFor(k), extra: closedOn(k) });
+      const prev = editFor(k) || {};
+      const shown = digestFor(k).summary; // what the box showed when it opened
       const summary = tidy($('#editSummary').value);
       const top3 = [0, 1, 2].map(i => tidy($('#editTop' + i).value).replace(/[.\s]+$/, '')).filter(Boolean);
       const edit = {};
       // Only keep what really differs from the generated version, so later entries still update the rest.
-      if (summary && summary !== auto.summary) edit.summary = summary;
+      // A summary you didn't touch stays automatic, even if it shows your edited top 3.
+      const untouched = !prev.summary && summary === tidy(shown);
+      if (summary && summary !== auto.summary && !untouched) edit.summary = summary;
       if (top3.length && top3.join('|') !== auto.top3.map(t => t.text).join('|')) edit.top3 = top3;
       meta.dayEdits = meta.dayEdits || {};
       if (Object.keys(edit).length) meta.dayEdits[k] = edit; else delete meta.dayEdits[k];
@@ -1552,13 +1556,27 @@ document.addEventListener('change', (ev) => {
 
 // Stop the mic if the app goes to the background. When it comes back on a new day,
 // move from the old "today" to the real today so entries don't land on yesterday.
+// Also refresh when the evening cutoff passes, so "Your day so far" turns into "Your day"
+// and the wrap-up shows without reopening the app.
 let lastToday = todayKey();
+let lastFinal = isFinal(lastToday);
+let needsRender = false;
 function checkNewDay() {
   const t = todayKey();
-  if (t === lastToday) return;
-  if (viewDate === lastToday) viewDate = t;
-  lastToday = t;
-  if (!editingId && !voice.want) render();
+  if (t !== lastToday) {
+    if (viewDate === lastToday) viewDate = t;
+    // A wrap-up left open last night belongs to that day; don't carry it into the new one.
+    if (wrapQ && wrapQ.day !== t) wrapQ = null;
+    closeWrap();
+    lastToday = t;
+    needsRender = true;
+  }
+  const fin = isFinal(t);
+  if (fin !== lastFinal) { lastFinal = fin; needsRender = true; }
+  // Don't redraw under someone who is typing or talking; try again on the next check.
+  if (!needsRender || editingId || dayEditing || voice.want || !['today', 'insights'].includes(currentTab)) return;
+  needsRender = false;
+  render();
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (voice.want) stopListening(); }
