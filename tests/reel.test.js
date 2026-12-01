@@ -50,3 +50,19 @@ test('star rating follows mood', () => {
 test('empty day has no scenes', () => {
   assert.equal(Reel.plan([], day, I).beats.length, 0);
 });
+
+test('week video: best scene from each day, about 45 seconds', () => {
+  const list = [];
+  const acts = ['Took the kid to the bus stop', 'Did the laundry', 'Went to the gym', 'Cooked dinner', 'Walked the dog', 'Read a book', 'Watched a movie'];
+  for (let d = 0; d < 7; d++) {
+    const k = I.addDays('2026-11-23', d);
+    const [y, m, dd] = k.split('-').map(Number);
+    list.push({ id: 'w' + d, ts: new Date(y, m - 1, dd, 9).toISOString(), text: acts[d] });
+    list.push({ id: 'x' + d, ts: new Date(y, m - 1, dd, 15).toISOString(), text: 'Answered emails' });
+  }
+  const p = Reel.planWeek(list, '2026-11-23', '2026-11-29', I);
+  assert.equal(p.week, true);
+  assert.equal(p.beats.length, 7);
+  assert.ok(p.duration >= 30 && p.duration <= 50, String(p.duration));
+  assert.ok(/to/.test(p.subtitle));
+});

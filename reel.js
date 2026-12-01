@@ -416,7 +416,7 @@
 
   function fmtTime(iso) { return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
 
-  function captions(c, beat, p) {
+  function captions(c, beat, p, plan) {
     const a = Math.min(1, p * 6, (1 - p) * 8);
     c.globalAlpha = Math.max(0, a);
     // quip at the top
@@ -425,7 +425,8 @@
     ql.forEach((l, i) => text(c, l, W / 2, 80 + i * 42, 34, { weight: 800 }));
     // what you said at the bottom
     rrect(c, 24, H - 210, W - 48, 160, 22, INK, false);
-    text(c, fmtTime(beat.ts), 52, H - 175, 24, { align: 'left', color: '#b7afff' });
+    const when = plan && plan.week ? new Date(beat.ts).toLocaleDateString(undefined, { weekday: 'long' }) + ', ' + fmtTime(beat.ts) : fmtTime(beat.ts);
+    text(c, when, 52, H - 175, 24, { align: 'left', color: '#b7afff' });
     wrap(c, beat.item, W - 100, 32, 700).slice(0, 2).forEach((l, i) => text(c, l, 52, H - 128 + i * 40, 32, { align: 'left', color: '#fff', weight: 700 }));
     c.globalAlpha = 1;
   }
@@ -437,8 +438,8 @@
       c.fillStyle = '#5b4fc7'; c.fillRect(0, 0, W, H);
       const d = new Date(plan.day + 'T12:00:00');
       const zoom = 1 + Math.max(0, 0.3 - p) * 2;
-      c.save(); c.translate(W / 2, 260); c.scale(zoom, zoom); text(c, 'TODAY', 0, 0, 110, { color: '#fff' }); c.restore();
-      text(c, d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }), W / 2, 360, 34, { color: '#ffe680' });
+      c.save(); c.translate(W / 2, 260); c.scale(zoom, zoom); text(c, plan.week ? 'THIS WEEK' : 'TODAY', 0, 0, plan.week ? 84 : 110, { color: '#fff' }); c.restore();
+      text(c, plan.subtitle || d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }), W / 2, 360, 34, { color: '#ffe680' });
       figure(c, W / 2, 780, 260, { ra: -2.6 + Math.sin(time * 10) * 0.4, face: 'smile', color: '#fff' });
       text(c, 'starring: you', W / 2, 860, 36, { color: '#fff' });
       text(c, '(stick edition)', W / 2, 905, 26, { color: '#d7d2ff', weight: 600 });
@@ -449,7 +450,7 @@
       const p = t / plan.per;
       c.fillStyle = beat.scene.bg; c.fillRect(0, 0, W, H);
       (SCENES[beat.scene.id] || SCENES.generic)(c, p, t);
-      captions(c, beat, p);
+      captions(c, beat, p, plan);
       // scene number
       text(c, `${i + 1}/${plan.beats.length}`, W - 50, H - 25, 20, { color: '#9a97b0', weight: 700 });
     } else {
@@ -603,7 +604,26 @@
     return { play, stop, drawAt: (time) => drawFrame(c, plan, time) };
   }
 
-  const api = { plan, player, drawFrame, LIB, W, H, canRecord: () => !!pickMime() && !!HTMLCanvasElement.prototype.captureStream };
+  // A week in about 45 seconds: the best scene from each day.
+  function planWeek(allEntries, startKey, endKey, I) {
+    const beats = [];
+    let moodSum = 0, moodDays = 0, entriesN = 0;
+    for (let k = startKey; k <= endKey; k = I.addDays(k, 1)) {
+      const p = plan(allEntries, k, I);
+      if (!p.entries) continue;
+      entriesN += p.entries; moodSum += p.avg; moodDays++;
+      const best = p.beats.find(b => b.top) || p.beats[0];
+      if (best) beats.push(best);
+    }
+    const WEEK = 45;
+    const per = beats.length ? Math.min(6, (WEEK - TITLE - END) / beats.length) : 0;
+    const avg = moodDays ? moodSum / moodDays : 0;
+    const f = (k) => new Date(k + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return { day: startKey, week: true, subtitle: `${f(startKey)} to ${f(endKey)}`, beats, per,
+      duration: TITLE + beats.length * per + END, avg, stars: Math.max(1, Math.min(5, Math.round(avg + 3))), entries: entriesN };
+  }
+
+  const api = { planWeek, plan, player, drawFrame, LIB, W, H, canRecord: () => !!pickMime() && !!HTMLCanvasElement.prototype.captureStream };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Reel = api;
 })(typeof window !== 'undefined' ? window : this);
