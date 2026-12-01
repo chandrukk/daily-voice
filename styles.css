@@ -353,3 +353,7 @@ select {
 .fixes { list-style: none; margin: 0 0 8px; padding: 0; }
 .fixes li { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding: 2px 0; }
 .fixform input { flex: 1; min-width: 90px; font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); }
+
+/* Edit your day */
+.daycard.editing textarea { margin-top: 4px; }
+.top3in { display: block; width: 100%; font: inherit; font-size: 16px; padding: 10px 12px; margin: 4px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); }

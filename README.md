@@ -13,6 +13,7 @@ A personal voice journal for iPhone. Tap the mic and talk about your day: chores
 | Evening wrap-up | 🌙 After the cutoff: check your top 3, answer one question by voice (saved as a Reflection), then watch your day video. Counts evenings in a row |
 | Open loops | Things you said you need to do ("I need to call the dentist") show up with ✓ and ✕. When a later entry says you did it, the app points it out. Closed loops can make the top 3 |
 | Looking back | **On this day** (a week, a month and a year ago) and a tappable **week story** that ends with a 45-second week video |
+| Edit your day | ✏️ Tap **Edit summary and top 3** on the day card and write it your way. The day video, week story and Insights use your words; your entries stay as they were. **Back to automatic** undoes it |
 | Remembered fixes | Fix a misheard word once ("anger kit" → "younger kid"), tap **Always fix**, and new entries get fixed too |
 | Day video | 🎬 A funny ~30-second **stick-figure video** of the day (midnight to 11 PM), with music and jingles. Save it to Photos |
 | History | Every entry grouped by day with a one-line gist, search, and filters by tag, mood and date |
@@ -66,6 +67,6 @@ Then open http://localhost:8000.
 
 ## Backup format
 
-`{ "app": "daily-voice", "version": 3, "exportedAt": "...", "entries": [ { "id", "ts", "text", "editedAt?", "tags?", "mood?" } ], "pins": { "YYYY-MM-DD": ["..."] }, "fixes": [ { "from", "to" } ], "wraps": { "YYYY-MM-DD": true }, "loops": { "<entryId>|<item>": { "state": "done|dismissed", "at" } }, "settings": { "cutoff", "weekStart" } }`
+`{ "app": "daily-voice", "version": 3, "exportedAt": "...", "entries": [ { "id", "ts", "text", "editedAt?", "tags?", "mood?" } ], "pins": { "YYYY-MM-DD": ["..."] }, "dayEdits": { "YYYY-MM-DD": { "summary?", "top3?": ["..."] } }, "fixes": [ { "from", "to" } ], "wraps": { "YYYY-MM-DD": true }, "loops": { "<entryId>|<item>": { "state": "done|dismissed", "at" } }, "settings": { "cutoff", "weekStart" } }`
 
 `tags` and `mood` are only stored when you changed them by hand. Open loops themselves are worked out from the text; only what you did with them is stored. Version 1 and 2 backups still restore.

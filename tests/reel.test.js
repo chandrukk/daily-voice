@@ -66,3 +66,15 @@ test('week video: best scene from each day, about 45 seconds', () => {
   assert.ok(p.duration >= 30 && p.duration <= 50, String(p.duration));
   assert.ok(/to/.test(p.subtitle));
 });
+
+test('day video shows your edited top 3 wording', () => {
+  const list = mk([[9, 0, 'Took my anger kit to the soccer class'], [12, 0, 'Did the laundry'], [18, 0, 'Went to the gym']]);
+  const auto = I.dayDigest(list);
+  const mine = auto.top3.map(t => t.text === 'Took my anger kit to the soccer class' ? 'Took my younger kid to soccer' : t.text);
+  const p = Reel.plan(list, day, I, { edit: { top3: mine } });
+  const items = p.beats.map(b => b.item);
+  assert.ok(items.includes('Took my younger kid to soccer'), items.join('|'));
+  assert.ok(!items.some(t => /anger kit/.test(t)), items.join('|'));
+  const p2 = Reel.plan(list, day, I, { edit: { top3: ['Built a treehouse'] } });
+  assert.ok(p2.beats.some(b => b.item === 'Built a treehouse' && b.top));
+});

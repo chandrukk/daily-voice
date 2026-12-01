@@ -54,12 +54,18 @@
 
   // ---------- Plan the reel ----------
   // Covers what you said from midnight until 11 PM on that day, in the phone's own time zone.
-  function plan(allEntries, dayKey, I) {
+  // opts.edit: your own summary and top 3 for the day. Your top 3 wording goes on screen.
+  function plan(allEntries, dayKey, I, opts) {
+    opts = opts || {};
     const list = allEntries
       .filter(e => I.dateKey(new Date(e.ts)) === dayKey && new Date(e.ts).getHours() < 23)
       .sort((a, b) => a.ts.localeCompare(b.ts));
-    const digest = list.length ? I.dayDigest(list) : null;
-    const topKeys = new Set(digest ? digest.top3.map(t => I.itemKey(t.text)) : []);
+    const digest = list.length ? I.dayDigest(list, { pins: opts.pins, edit: opts.edit }) : null;
+    const autoTop = digest ? digest.autoTop3 : [];
+    const topKeys = new Set(autoTop.map(t => I.itemKey(t.text)));
+    // Generated top item i is shown with your words for item i.
+    const rename = new Map();
+    if (digest && digest.edited.top3) autoTop.forEach((t, i) => { if (digest.top3[i]) rename.set(I.itemKey(t.text), digest.top3[i].text); });
     let beats = [];
     const used = new Set();
     list.forEach(e => {
@@ -69,7 +75,9 @@
         const key = I.itemKey(item);
         if (used.has(key)) return;
         used.add(key);
-        beats.push({ scene, item, ts: e.ts, mood: a.mood, top: topKeys.has(key), quip: pick(scene.quips, item + dayKey) });
+        const shown = rename.get(key) || item;
+        const sc = rename.has(key) ? (LIB.find(s => s.re.test(shown)) || scene) : scene;
+        beats.push({ scene: sc, item: shown, ts: e.ts, mood: a.mood, top: topKeys.has(key), quip: pick(sc.quips, shown + dayKey) });
       });
       // No action words, but it clearly mentions a scene ("long meeting with the client").
       const sceneByText = !a.items.length && LIB.slice(0, -1).find(s => s.re.test(e.text));
@@ -87,6 +95,16 @@
         beats.push({ scene: ms, item: text, ts: e.ts, mood: a.mood, top: false, quip: pick(ms.quips, e.text) });
       }
     });
+    // Your top 3 items that weren't in the generated list still get a scene, at the end of the day.
+    if (digest && digest.edited.top3) {
+      const have = new Set(beats.filter(b => b.top).map(b => I.itemKey(b.item)));
+      const lastTs = list[list.length - 1].ts;
+      digest.top3.forEach(t => {
+        if (have.has(I.itemKey(t.text))) return;
+        const sc = LIB.find(s => s.re.test(t.text)) || LIB[LIB.length - 1];
+        beats.push({ scene: sc, item: t.text, ts: lastTs, mood: digest.mood.end, top: true, quip: pick(sc.quips, t.text + dayKey) });
+      });
+    }
     // Same scene twice in a row is dull: keep the first unless it's a top-3 item.
     beats = beats.filter((b, i) => i === 0 || b.scene.id !== beats[i - 1].scene.id || b.top);
     // Keep at most 6 scenes: the top 3 always, then fill in the rest of the day; stay in time order.
@@ -605,11 +623,12 @@
   }
 
   // A week in about 45 seconds: the best scene from each day.
-  function planWeek(allEntries, startKey, endKey, I) {
+  function planWeek(allEntries, startKey, endKey, I, opts) {
+    opts = opts || {};
     const beats = [];
     let moodSum = 0, moodDays = 0, entriesN = 0;
     for (let k = startKey; k <= endKey; k = I.addDays(k, 1)) {
-      const p = plan(allEntries, k, I);
+      const p = plan(allEntries, k, I, { pins: (opts.pins || {})[k], edit: (opts.edits || {})[k] });
       if (!p.entries) continue;
       entriesN += p.entries; moodSum += p.avg; moodDays++;
       const best = p.beats.find(b => b.top) || p.beats[0];

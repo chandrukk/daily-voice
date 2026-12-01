@@ -251,3 +251,14 @@ test('top 3: a loop you closed can make the list', () => {
 test('Reflection is a known tag, so wrap-up answers survive a restore', () => {
   assert.ok(I.TAG_NAMES.includes('Reflection'));
 });
+
+test('your own summary and top 3 replace the generated ones', () => {
+  const list = [entry('Took my anger kit to soccer class', at(9)), entry('Finished the report, big relief', at(12))];
+  const d = I.dayDigest(list, { edit: { top3: ['took my younger kid to soccer', 'Finished the report'] } });
+  assert.deepEqual(d.top3.map(t => t.text), ['Took my younger kid to soccer', 'Finished the report']);
+  assert.ok(/Main things: took my younger kid to soccer and finished the report/.test(d.summary), d.summary);
+  assert.ok(d.autoTop3.length >= 2);
+  const d2 = I.dayDigest(list, { edit: { summary: 'Soccer with the younger kid and the report done.' } });
+  assert.equal(d2.summary, 'Soccer with the younger kid and the report done.');
+  assert.deepEqual(I.cleanEdit({ summary: '  ', top3: ['', 5] }), {});
+});

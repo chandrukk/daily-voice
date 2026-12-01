@@ -432,7 +432,8 @@ function renderWrap() {
     ${d.items.length > 1 ? `<p class="small muted">Not right? Tap up to 3 things to pin them as your top 3.</p>
     <div class="chips">${d.items.slice(0, 12).map(i => { const on = pins.includes(i); return `<button class="chip done${on ? ' on' : ''}" data-act="pin" data-day="${k}" data-item="${esc(i)}" aria-pressed="${on}">${on ? '★' : '☆'} ${esc(i)}</button>`; }).join('')}</div>` : ''}
     <div class="row between">
-      <button class="btn link" data-act="wrapClose">Later</button>
+      <span class="row"><button class="btn link" data-act="wrapClose">Later</button>
+      <button class="btn link" data-act="dayEdit" data-day="${k}">✏️ Edit</button></span>
       <button class="btn" data-act="wrapNext">Next: one question</button>
     </div>
   </div>`;
@@ -450,7 +451,7 @@ function backupDue() {
 
 function backupJSON() {
   return JSON.stringify({ app: 'daily-voice', version: 3, exportedAt: new Date().toISOString(), entries,
-    pins: meta.pins || {}, fixes: fixesList(), wraps: meta.wraps || {}, loops: meta.loops || {},
+    pins: meta.pins || {}, dayEdits: meta.dayEdits || {}, fixes: fixesList(), wraps: meta.wraps || {}, loops: meta.loops || {},
     settings: { cutoff: cutoffHour(), weekStart: weekStart() } }, null, 2);
 }
 
@@ -528,6 +529,13 @@ function mergeMeta(data) {
       if (f && typeof f.from === 'string' && typeof f.to === 'string' && f.from.trim() && f.to.trim() && !have.some(h => sameFix(h, f))) have.push({ from: f.from.trim(), to: f.to.trim() });
     });
     meta.fixes = have;
+  }
+  if (data.dayEdits && typeof data.dayEdits === 'object') {
+    meta.dayEdits = meta.dayEdits || {};
+    Object.entries(data.dayEdits).forEach(([k, v]) => {
+      const c = I.cleanEdit(v);
+      if (isDay(k) && !meta.dayEdits[k] && Object.keys(c).length) meta.dayEdits[k] = c;
+    });
   }
   if (data.wraps && typeof data.wraps === 'object') {
     meta.wraps = meta.wraps || {};
@@ -684,7 +692,10 @@ function closedOn(day) {
       return l ? { text: l, why: 'closed an open loop', ts: v.at } : null;
     }).filter(Boolean);
 }
-const digestFor = (k, list) => I.dayDigest(list || entriesOn(k), { pins: pinsFor(k), extra: closedOn(k) });
+const editFor = (k) => (meta.dayEdits && meta.dayEdits[k]) || null;
+const digestFor = (k, list) => I.dayDigest(list || entriesOn(k), { pins: pinsFor(k), extra: closedOn(k), edit: editFor(k) });
+const reelOpts = (k) => ({ pins: pinsFor(k), edit: editFor(k) });
+let dayEditing = null; // day whose summary and top 3 are open for editing
 
 // ---------- Evening wrap-up (I1) ----------
 const WRAP_QUESTIONS = [
@@ -817,10 +828,28 @@ function dayCardHTML(k, list) {
       ${buttons}
     </div>`;
   }
+  if (dayEditing === k) {
+    const t3 = [0, 1, 2].map(i => (d.top3[i] && d.top3[i].text) || '');
+    return `<div class="card daycard editing" aria-label="Edit your day">
+      <h2>Edit your day</h2>
+      <p class="muted small">Change the words to how you see your day. The video and week story use your version. Your entries stay as they are.</p>
+      <label class="small muted" for="editSummary">Summary</label>
+      <textarea id="editSummary" rows="4">${esc(d.summary)}</textarea>
+      <p class="small muted" style="margin:8px 0 2px">Top 3</p>
+      ${t3.map((t, i) => `<input type="text" class="top3in" id="editTop${i}" value="${esc(t)}" aria-label="Top ${i + 1}" placeholder="${i + 1}.">`).join('')}
+      <div class="row between">
+        <button class="btn link" data-act="dayEditReset" data-day="${k}" ${editFor(k) ? '' : 'disabled'}>Back to automatic</button>
+        <span class="row"><button class="btn link" data-act="dayEditCancel">Cancel</button>
+        <button class="btn" data-act="dayEditSave" data-day="${k}">Save</button></span>
+      </div>
+    </div>`;
+  }
+  const mine = d.edited.summary || d.edited.top3;
   return `<div class="card daycard" aria-label="Your day">
-    <div class="row between"><h2>Your day</h2><span class="source">${isWrapped(k) ? '🌙 Wrapped up' : 'On-device'}</span></div>
+    <div class="row between"><h2>Your day</h2><span class="source">${isWrapped(k) ? '🌙 Wrapped up' : mine ? '✏️ Your words' : 'On-device'}</span></div>
     <p class="summary">${esc(d.summary)}</p>
     ${d.top3.length ? `<h3 class="sub">Top 3</h3><ol class="top3">${d.top3.map(t => `<li><b>${t.pinned ? '★ ' : ''}${esc(t.text)}</b> <span class="muted small">${esc(t.why)}</span></li>`).join('')}</ol>` : ''}
+    <div class="row end"><button class="btn link" data-act="dayEdit" data-day="${k}">✏️ Edit summary and top 3</button></div>
     ${glance}${moodStrip(list)}${tagLine}
     ${d.enough ? '' : '<p class="muted small">Add a few more updates for a fuller summary.</p>'}
     ${today && isWrapped(k) && wrapStreak() > 1 ? `<p class="small">🌙 ${wrapStreak()} evenings in a row</p>` : ''}
@@ -997,7 +1026,7 @@ function renderHistoryResults() {
   count.hidden = !filtering;
   box.innerHTML = `${days.length ? days.map(k => {
       const list = byDay[k].sort((a, b) => b.ts.localeCompare(a.ts));
-      const d = I.dayDigest(entriesOn(k), { pins: pinsFor(k) });
+      const d = digestFor(k);
       return `<div class="card daygroup">
         <div class="row between">
           <h3>${esc(longDate(k))} <span class="count">· ${list.length}</span></h3>
@@ -1104,7 +1133,7 @@ function loopsStatHTML(p) {
 
 function renderInsights() {
   $('#title').textContent = 'Insights';
-  const p = I.periodDigest(entries, insightsKind, insightsAnchor, { weekStart: weekStart(), pins: meta.pins || {} });
+  const p = I.periodDigest(entries, insightsKind, insightsAnchor, { weekStart: weekStart(), pins: meta.pins || {}, edits: meta.dayEdits || {} });
   const atEnd = p.end >= todayKey();
   const seg = (k, label) => `<button class="seg${insightsKind === k ? ' on' : ''}" data-act="insKind" data-kind="${k}" aria-pressed="${insightsKind === k}">${label}</button>`;
   app.innerHTML = `
@@ -1344,6 +1373,34 @@ document.addEventListener('click', (ev) => {
       saveMeta(); render(); renderWrap();
       break;
     }
+    case 'dayEdit':
+      dayEditing = b.dataset.day; closeWrap(); render();
+      { const ta = $('#editSummary'); if (ta) ta.focus(); }
+      break;
+    case 'dayEditCancel':
+      dayEditing = null; render();
+      break;
+    case 'dayEditSave': {
+      const k = b.dataset.day;
+      const auto = I.dayDigest(entriesOn(k), { pins: pinsFor(k), extra: closedOn(k) });
+      const summary = tidy($('#editSummary').value);
+      const top3 = [0, 1, 2].map(i => tidy($('#editTop' + i).value).replace(/[.\s]+$/, '')).filter(Boolean);
+      const edit = {};
+      // Only keep what really differs from the generated version, so later entries still update the rest.
+      if (summary && summary !== auto.summary) edit.summary = summary;
+      if (top3.length && top3.join('|') !== auto.top3.map(t => t.text).join('|')) edit.top3 = top3;
+      meta.dayEdits = meta.dayEdits || {};
+      if (Object.keys(edit).length) meta.dayEdits[k] = edit; else delete meta.dayEdits[k];
+      saveMeta();
+      dayEditing = null;
+      toast(Object.keys(edit).length ? 'Saved. Your video uses these words.' : 'No changes');
+      render();
+      break;
+    }
+    case 'dayEditReset':
+      if (meta.dayEdits) delete meta.dayEdits[b.dataset.day];
+      saveMeta(); dayEditing = null; toast('Back to the automatic summary'); render();
+      break;
     case 'addFix':
       if (pendingFix) {
         const n = addFix(pendingFix);
@@ -1408,7 +1465,7 @@ document.addEventListener('click', (ev) => {
     case 'storyVideo': {
       const st = story;
       closeStory();
-      if (st) openReel(st.start, window.Reel.planWeek(entries, st.start, st.end, I));
+      if (st) openReel(st.start, window.Reel.planWeek(entries, st.start, st.end, I, { pins: meta.pins || {}, edits: meta.dayEdits || {} }));
       break;
     }
     case 'openReel':
@@ -1461,7 +1518,7 @@ document.addEventListener('click', (ev) => {
       break;
     case 'doWipe':
       entries = [];
-      delete meta.pins; delete meta.wraps; delete meta.loops; delete meta.storySeen;
+      delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.storySeen;
       wrapQ = null;
       saveMeta();
       saveEntries();
@@ -1514,7 +1571,7 @@ setInterval(checkNewDay, 60000);
 let reel = null;
 let lastLoop = null;
 function openReel(day, weekPlan) {
-  const plan = weekPlan || window.Reel.plan(entries, day, I);
+  const plan = weekPlan || window.Reel.plan(entries, day, I, reelOpts(day));
   const preview = !weekPlan && !isFinal(day);
   if (voice.want) stopListening();
   const box = document.createElement('div');
@@ -1622,7 +1679,7 @@ function storySlides(p, st) {
   return slides;
 }
 function openStory(anchor) {
-  const p = I.periodDigest(entries, 'week', anchor, { weekStart: weekStart(), pins: meta.pins || {} });
+  const p = I.periodDigest(entries, 'week', anchor, { weekStart: weekStart(), pins: meta.pins || {}, edits: meta.dayEdits || {} });
   if (!p.days.length) { toast('No entries that week.'); return; }
   if (voice.want) stopListening();
   closeStory();
@@ -1666,7 +1723,7 @@ function closeStory() {
 
 // ---------- Copy for Claude ----------
 async function copyForClaude(kind, day) {
-  const text = I.claudePrompt(kind, entries, day, { weekStart: weekStart(), pins: meta.pins || {} });
+  const text = I.claudePrompt(kind, entries, day, { weekStart: weekStart(), pins: meta.pins || {}, edits: meta.dayEdits || {} });
   try {
     await navigator.clipboard.writeText(text);
     toast('Copied. Paste it into Claude.');

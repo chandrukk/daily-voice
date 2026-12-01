@@ -117,6 +117,34 @@ await page.fill('#draft', 'Picked up the anger kit from practice.');
 await page.click('#saveEntry');
 check(await page.locator('.entry', { hasText: 'Picked up the younger kid' }).count() === 1, 'new entries get the fix on save');
 
+// Edit the day's summary and top 3 in place; the video uses your words
+await card.locator('[data-act="dayEdit"]').click();
+check(await page.locator('#editSummary').count() === 1 && await page.locator('.top3in').count() === 3, 'Edit opens the summary and three top-3 boxes');
+await page.fill('#editSummary', 'Big win at work, and a calm evening at home.');
+await page.fill('#editTop2', 'Movie night with my wife');
+if (shots) await page.screenshot({ path: `${shots}/day-edit.png` });
+await page.click('[data-act="dayEditSave"]');
+check(/Big win at work, and a calm evening/.test(await card.locator('.summary').innerText()), 'your summary replaces the generated one');
+check(/Movie night with my wife/.test(await card.locator('.top3').innerText()), 'your top 3 wording shows');
+check(/Your words/.test(await card.innerText()), 'card shows it uses your words');
+await page.reload();
+check(/Big win at work/.test(await page.locator('.daycard .summary').innerText()), 'edits survive reload');
+check(await page.evaluate(() => {
+  const k = new Date(); const day = k.getFullYear() + '-' + String(k.getMonth() + 1).padStart(2, '0') + '-' + String(k.getDate()).padStart(2, '0');
+  const m = JSON.parse(localStorage.getItem('dv.meta')); const ents = JSON.parse(localStorage.getItem('dv.entries'));
+  const items = window.Reel.plan(ents, day, window.Insights, { pins: (m.pins || {})[day], edit: m.dayEdits[day] }).beats.map(b => b.item);
+  return items.includes('Movie night with my wife');
+}), 'day video uses your top 3 wording');
+await page.locator('.daycard [data-act="dayEdit"]').click();
+await page.click('[data-act="dayEditReset"]');
+check(!/Your words/.test(await page.locator('.daycard').innerText()), 'Back to automatic restores the generated summary');
+await page.locator('.daycard [data-act="dayEdit"]').click();
+await page.fill('#editTop2', 'Movie night with my wife');
+await page.click('[data-act="dayEditSave"]');
+check(/Movie night/.test(await page.locator('.daycard .top3').innerText()), 'editing only one top-3 line keeps it');
+await page.locator('.daycard [data-act="dayEdit"]').click();
+await page.click('[data-act="dayEditReset"]');
+
 // Pin an item to the top 3
 await page.locator('.chip.done', { hasText: 'Cooked dinner' }).click();
 check(/★ Cooked dinner/.test(await page.locator('.daycard .top3 li').first().innerText()), 'pinned item jumps to the top 3');
@@ -194,7 +222,7 @@ const dl2 = page.waitForEvent('download');
 await page.click('[data-act="backup"]');
 const backup = JSON.parse(await readFile(await (await dl2).path(), 'utf8'));
 check(backup.version === 3 && backup.entries.some(e => e.tags && e.tags.includes('Social')), 'backup keeps your own tags');
-check(backup.fixes.length === 1 && backup.wraps && backup.loops, 'backup keeps fixes, wrap-ups and loops');
+check(backup.fixes.length === 1 && backup.wraps && backup.loops && typeof backup.dayEdits === 'object', 'backup keeps fixes, edits, wrap-ups and loops');
 await page.click('[data-act="setCutoff"][data-v="22"]');
 check(await page.evaluate(() => JSON.parse(localStorage.getItem('dv.meta')).cutoff === 22), 'cutoff setting saved');
 check(/“anger kit” → “younger kid”/.test(await page.locator('.fixes').innerText()), 'Settings lists remembered fixes');

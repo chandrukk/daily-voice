@@ -380,6 +380,17 @@
     return `Mood started ${lower(moodLabel(start))} ${dir} ${lower(moodLabel(end))}${Math.abs(avg) >= 0.5 ? ` (mostly ${lower(moodLabel(avg))})` : ''}.`;
   }
 
+  function cleanEdit(e) {
+    const out = {};
+    if (!e || typeof e !== 'object') return out;
+    if (typeof e.summary === 'string' && e.summary.trim()) out.summary = e.summary.trim().slice(0, 600);
+    if (Array.isArray(e.top3)) {
+      const t = e.top3.filter(x => typeof x === 'string' && x.trim()).map(x => capFirst(x.trim().replace(/[.\s]+$/, '').slice(0, 80))).filter(Boolean).slice(0, 3);
+      if (t.length) out.top3 = t;
+    }
+    return out;
+  }
+
   function dayDigest(dayEntries, opts) {
     opts = opts || {};
     const list = dayEntries.slice().sort((a, b) => a.ts.localeCompare(b.ts));
@@ -400,12 +411,17 @@
     const themeTags = tags.filter(t => !['Other', 'Feelings'].includes(t.tag)).slice(0, 3).map(t => t.tag.toLowerCase());
     const s1 = themeTags.length ? `${size}, mostly ${listJoin(themeTags)}.` : `${size}.`;
     const s2 = moodArcText(series);
-    const s3 = top3.length ? `Main things: ${listJoin(top3.map(t => lower(t.text)))}.` : '';
+    // Your own words win: opts.edit = { summary?, top3?: [text, text, text] } from editing the card.
+    const edit = cleanEdit(opts.edit);
+    const finalTop = edit.top3 ? edit.top3.map(text => ({ text, why: 'your words', pinned: false, edited: true })) : top3;
+    const s3 = finalTop.length ? `Main things: ${listJoin(finalTop.map(t => lower(t.text)))}.` : '';
     return {
       day: dayOf(list[0]), count: list.length, words: wordsTotal,
       first: list[0].ts, last: list[list.length - 1].ts,
       tags, mood: { avg, start: series[0], end: series[series.length - 1], series },
-      items, top3, summary: [s1, s2, s3].filter(Boolean).join(' '),
+      items, top3: finalTop, autoTop3: top3,
+      summary: edit.summary || [s1, s2, s3].filter(Boolean).join(' '),
+      edited: { summary: !!edit.summary, top3: !!edit.top3 },
       enough: list.length >= 2
     };
   }
@@ -450,7 +466,7 @@
     const byDay = {};
     inRange.forEach(e => { (byDay[dayOf(e)] = byDay[dayOf(e)] || []).push(e); });
     const dayKeys = Object.keys(byDay).sort();
-    const days = dayKeys.map(k => dayDigest(byDay[k], { pins: (opts.pins || {})[k] }));
+    const days = dayKeys.map(k => dayDigest(byDay[k], { pins: (opts.pins || {})[k], edit: (opts.edits || {})[k] }));
     const allDays = daysIn(start, end);
     const totalDays = allDays.length;
 
@@ -472,7 +488,12 @@
         const c = itemCounts.get(k) || { text: i, n: 0, top: 0 };
         c.n++; itemCounts.set(k, c);
       });
-      d.top3.forEach(t => { const c = itemCounts.get(itemKey(t.text)); if (c) c.top++; });
+      d.top3.forEach(t => {
+        const k = itemKey(t.text);
+        const c = itemCounts.get(k);
+        if (c) c.top++;
+        else if (t.edited) itemCounts.set(k, { text: t.text, n: 1, top: 1 }); // your own wording
+      });
     });
     const topItems = [...itemCounts.values()].sort((a, b) => (b.n + b.top) - (a.n + a.top)).slice(0, 5);
 
@@ -590,7 +611,7 @@
       `## ${fmtDay(d.day)}\n${d.summary}\nTags: ${d.tags.map(t => t.tag).join(', ')}. Mood: ${moodLabel(d.mood.avg)}.`)).join('\n');
   }
 
-  const api = { openLoops, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+  const api = { cleanEdit, openLoops, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
     periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Insights = api;
