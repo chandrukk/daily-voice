@@ -43,6 +43,7 @@ function seed() {
   }
   mk(2, 12, 0, 'I need to call the dentist tomorrow. Took my anger kit to the park.');
   mk(1, 12, 0, 'Called the dentist and booked a cleaning.');
+  mk(3, 13, 0, 'I got to wave to the bus driver this morning. I need to Jokerware game. I was going to call Ravi but forgot.');
   mk(0, 7, 45, 'Took the kid to the bus stop. Hard day ahead at work, a bit stressed.');
   mk(0, 9, 0, 'Took my anger kit to the soccer class.');
   mk(0, 12, 5, 'Finally finished the quarterly report, big relief and proud of it.');
@@ -108,6 +109,13 @@ check(await page.locator('.loopscard').count() === 0, 'tapping ✓ closes the lo
 check(/Call the dentist/.test(await card.locator('.top3').innerText()), 'a closed loop can join the top 3');
 await page.locator('.toast [data-act="loopUndo"]').click();
 check(await page.locator('.loopscard').count() === 1, 'Undo reopens the loop');
+check(await page.locator('.loopscard li').count() === 1, 'past events and garbled phrases are not open loops');
+// Fix the wording of a loop
+await page.locator('.loopscard [data-act="loopEdit"]').first().click();
+await page.fill('#loopEditText', 'Call the dentist about the cleaning');
+await page.click('[data-act="loopEditSave"]');
+check(/Call the dentist about the cleaning/.test(await page.locator('.loopscard').innerText()), 'a loop\'s wording can be fixed');
+if (shots) await page.locator('.loopscard').screenshot({ path: `${shots}/loops-edited.png` });
 
 // Remembered fixes: correct once, tap Always fix
 const kit = page.locator('.entry', { hasText: 'anger kit' }).first();
@@ -232,6 +240,7 @@ await page.click('[data-act="backup"]');
 const backup = JSON.parse(await readFile(await (await dl2).path(), 'utf8'));
 check(backup.version === 3 && backup.entries.some(e => e.tags && e.tags.includes('Social')), 'backup keeps your own tags');
 check(backup.fixes.length === 1 && backup.wraps && backup.loops && typeof backup.dayEdits === 'object', 'backup keeps fixes, edits, wrap-ups and loops');
+check(Object.values(backup.loopEdits || {}).includes('Call the dentist about the cleaning'), 'backup keeps your fixed loop wording');
 await page.click('[data-act="setCutoff"][data-v="22"]');
 check(await page.evaluate(() => JSON.parse(localStorage.getItem('dv.meta')).cutoff === 22), 'cutoff setting saved');
 check(/“anger kit” → “younger kid”/.test(await page.locator('.fixes').innerText()), 'Settings lists remembered fixes');

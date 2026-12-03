@@ -213,8 +213,45 @@
   }
 
   // ---------- Open loops: things you said you'd do ----------
-  const LOOP_RE = /\b(?:i\s+)?(?:really\s+|still\s+|also\s+)?(?:need to|needs to|have to|has to|got to|gotta|must|should|don't forget to|do not forget to|dont forget to|remember to|remind me to|plan to|planning to|i'll|i will|tomorrow i'll|tomorrow i will|i'm going to|i am going to)\s+([a-z][^.!?;,]*)/gi;
-  const NOT_TASK = /^(be|feel|go to (bed|sleep)|sleep|relax|rest|chill|take it easy|think|see|say|get some sleep)\b/i;
+  // "got to", "needs to" and "has to" are left out: "I got to wave to the bus driver" is something that happened,
+  // and "she needs to" is someone else's job.
+  const LOOP_RE = /\b(?:i\s+)?(?:really\s+|still\s+|also\s+)?(?:need to|have to|gotta|must|should|don't forget to|do not forget to|dont forget to|remember to|remind me to|plan to|planning to|i'll|i will|tomorrow i'll|tomorrow i will|i'm going to|i am going to)\s+([a-z][^.!?;,…]*)/gi;
+  const NOT_TASK = /^(be|feel|go to (bed|sleep)|sleep|relax|rest|chill|take it easy|think|see|say|get some sleep|have|of|been)\b/i;
+  // Words just before the phrase that turn it into the past: "I was going to", "I had to", "I would have".
+  const PAST_BEFORE = /\b(was|were|had|would|could|wasn't|weren't|didn't|did)\s+(?:really\s+|still\s+|also\s+)?$/i;
+
+  // Common things people do, in their plain form. A to-do starts with one of these.
+  const TODO_VERBS = new Set(('accept add answer apply arrange ask attend back bake bathe book bring brush buy call cancel ' +
+    'change charge check choose clean clear close collect come complete confirm contact cook copy cut deal decide ' +
+    'delete deliver deposit do drop dust email empty file fill find finish fix fold follow get give go grab hand hang help ' +
+    'hire install invite iron join keep learn leave let look mail make meet message mop move mow note open order organize ' +
+    'organise pack paint pay phone pick plan plant post prepare print put read rebook record register remind renew repair ' +
+    'replace reply report reschedule research return review ring run schedule sell send set share shop sign sort start ' +
+    'study submit swap take talk teach tell test text tidy track transfer update upload vacuum visit wash watch water ' +
+    'wrap write chase drive feed walk train practice practise prep sweep scrub refill restock top pull push apologize ' +
+    'apologise thank arrange double look sort print scan fax ship return wire draft edit polish proofread rewrite ' +
+    'present pitch hand cover handle settle claim file inspect measure service lock unlock load unload grocery'
+  ).split(/\s+/));
+  const FILLER = new Set(['um', 'uh', 'umm', 'hmm', 'er', 'erm', 'like', 'yeah', 'okay', 'ok', 'so', 'just', 'basically']);
+  const DANGLING = new Set(['the', 'a', 'an', 'to', 'and', 'or', 'of', 'with', 'for', 'my', 'our', 'at', 'in', 'on', 'some', 'about', 'his', 'her', 'their', 'this', 'that', 'is', 'was']);
+  // Does a to-do read as a real, sensible sentence? Anything that doesn't is left out rather than shown.
+  function makesSense(item) {
+    const raw = String(item || '');
+    if (/\.\.\.|…|[#@*_=<>{}\[\]]/.test(raw)) return false;
+    const ws = words(raw);
+    if (ws.length < 2 || ws.length > 14) return false;
+    if (!TODO_VERBS.has(ws[0])) return false;
+    if (ws.filter(w => FILLER.has(w)).length > (ws.length > 6 ? 1 : 0)) return false;
+    const last = raw.trim().split(/\s+/).pop().toLowerCase().replace(/[^a-z0-9']/g, '');
+    if (DANGLING.has(last)) return false;
+    for (let i = 1; i < ws.length; i++) if (ws[i] === ws[i - 1]) return false; // "the the", "call call"
+    // Something to act on besides the verb: "call the dentist", not "do it".
+    if (!ws.slice(1).some(w => w.length > 2 && !STOP.has(w) && !FILLER.has(w) && !['it', 'that', 'this', 'something', 'stuff', 'things', 'thing'].includes(w))) return false;
+    // Speech garbage often has long words with no vowels or odd letter runs.
+    if (ws.some(w => w.length > 3 && !/[aeiouy]/.test(w))) return false;
+    if (ws.some(w => /(.)\1\1/.test(w))) return false;
+    return true;
+  }
   function openLoops(text) {
     const out = [];
     const seen = new Set();
@@ -222,11 +259,13 @@
     let m;
     LOOP_RE.lastIndex = 0;
     while ((m = LOOP_RE.exec(t)) !== null) {
+      if (PAST_BEFORE.test(t.slice(Math.max(0, m.index - 30), m.index))) continue;
       let phrase = m[1].split(/\s+(?:and then|then|but|because|so that|before|after|which)\s+/i)[0];
       const ws = phrase.trim().split(/\s+/);
       if (ws.length < 2 || NOT_TASK.test(phrase)) continue;
       while (ws.length > 1 && /^(tomorrow|today|tonight|later|soon|asap|morning|evening|week|weekend|next|this|first|thing)$/i.test(ws[ws.length - 1].replace(/[^a-z]/gi, ''))) ws.pop();
       phrase = trimTail(ws.slice(0, 8));
+      if (!makesSense(phrase)) continue;
       const k = itemKey(phrase);
       if (!k || seen.has(k)) continue;
       seen.add(k);
@@ -611,7 +650,7 @@
       `## ${fmtDay(d.day)}\n${d.summary}\nTags: ${d.tags.map(t => t.tag).join(', ')}. Mood: ${moodLabel(d.mood.avg)}.`)).join('\n');
   }
 
-  const api = { cleanEdit, openLoops, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+  const api = { cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
     periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Insights = api;

@@ -361,3 +361,4 @@ select {
 /* Shown when the Today screen is on an earlier day, so saving there is never a surprise. */
 .pastday { background: var(--warn-bg); color: var(--warn-text); border-radius: 12px; padding: 10px 12px; margin: 6px 0 8px; text-align: left; }
 .pastday p { margin: 0 0 8px; }
+.loops li.loopedit input { flex: 1; min-width: 0; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; }

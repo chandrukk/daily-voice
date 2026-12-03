@@ -503,6 +503,7 @@ function backupDue() {
 function backupJSON() {
   return JSON.stringify({ app: 'daily-voice', version: 3, exportedAt: new Date().toISOString(), entries,
     pins: meta.pins || {}, dayEdits: meta.dayEdits || {}, fixes: fixesList(), wraps: meta.wraps || {}, loops: meta.loops || {},
+    loopEdits: meta.loopEdits || {},
     settings: { cutoff: cutoffHour(), weekStart: weekStart() } }, null, 2);
 }
 
@@ -596,6 +597,12 @@ function mergeMeta(data) {
     meta.loops = meta.loops || {};
     Object.entries(data.loops).forEach(([k, v]) => {
       if (!meta.loops[k] && v && ['done', 'dismissed'].includes(v.state)) meta.loops[k] = { state: v.state, at: String(v.at || '') };
+    });
+  }
+  if (data.loopEdits && typeof data.loopEdits === 'object') {
+    meta.loopEdits = meta.loopEdits || {};
+    Object.entries(data.loopEdits).forEach(([k, v]) => {
+      if (!meta.loopEdits[k] && typeof v === 'string' && v.trim()) meta.loopEdits[k] = v.trim().slice(0, 90);
     });
   }
   saveMeta();
@@ -708,13 +715,16 @@ function addFix(fix) {
 
 // ---------- Open loops (I2) ----------
 // Loops come from what you say ("I need to call the dentist"). Only their state is stored.
+// The on-phone check skips past events ("I got to...") and anything that doesn't read as a sensible to-do.
+// You can fix a loop's wording; your words are kept in meta.loopEdits.
 const loopState = (key) => (meta.loops && meta.loops[key]) || null;
+const loopEditOf = (key) => (meta.loopEdits && meta.loopEdits[key]) || '';
 function loopsIn(list) {
   const out = [];
-  list.slice().sort((a, b) => a.ts.localeCompare(b.ts)).forEach(e => I.openLoops(e.text).forEach(text => {
-    const key = e.id + '|' + I.itemKey(text);
+  list.slice().sort((a, b) => a.ts.localeCompare(b.ts)).forEach(e => I.openLoops(e.text).forEach(auto => {
+    const key = e.id + '|' + I.itemKey(auto);
     const st = loopState(key);
-    out.push({ key, text, day: entryDay(e), ts: e.ts, state: st ? st.state : '', at: st ? st.at : '' });
+    out.push({ key, text: loopEditOf(key) || auto, auto, day: entryDay(e), ts: e.ts, state: st ? st.state : '', at: st ? st.at : '' });
   }));
   return out;
 }
@@ -743,9 +753,11 @@ function closedOn(day) {
       const id = key.split('|')[0];
       const e = entries.find(x => x.id === id);
       const l = e && I.openLoops(e.text).find(t => key === id + '|' + I.itemKey(t));
-      return l ? { text: l, why: 'closed an open loop', ts: v.at } : null;
+      return l ? { text: loopEditOf(key) || l, why: 'closed an open loop', ts: v.at } : null;
     }).filter(Boolean);
 }
+
+let loopEditing = null; // open loop whose wording is being fixed
 const editFor = (k) => (meta.dayEdits && meta.dayEdits[k]) || null;
 const digestFor = (k, list) => I.dayDigest(list || entriesOn(k), { pins: pinsFor(k), extra: closedOn(k), edit: editFor(k) });
 const reelOpts = (k) => ({ pins: pinsFor(k), edit: editFor(k) });
@@ -930,12 +942,20 @@ function loopsCardHTML(k) {
   const shown = loops.slice(0, 6);
   return `<div class="card loopscard">
     <div class="row between"><h2>Open loops</h2><span class="muted small">${loops.length} to do</span></div>
-    <p class="muted small">Things you said you need to do. Tap ✓ when done.</p>
+    <p class="muted small">Things you said you still need to do. Tap ✓ when done, ✏️ to fix the wording.</p>
     <ul class="loops">${shown.map(l => {
+      if (loopEditing === l.key) {
+        return `<li class="loopedit">
+        <input type="text" id="loopEditText" value="${esc(l.text)}" aria-label="Fix the wording of this to-do" maxlength="90">
+        <button class="btn link" data-act="loopEditCancel">Cancel</button>
+        <button class="btn" data-act="loopEditSave" data-key="${esc(l.key)}">Save</button>
+      </li>`;
+      }
       const hint = loopHint(l);
       return `<li>
         <div class="lt"><b>${esc(l.text)}</b> <span class="muted small">said ${esc(when(l.day))}</span>
           ${hint ? `<div class="small hint">Looks done: “${esc(hint)}”</div>` : ''}</div>
+        <button class="iconbtn" data-act="loopEdit" data-key="${esc(l.key)}" aria-label="Fix the wording of ${esc(l.text)}">✏️</button>
         <button class="iconbtn ok" data-act="loopDone" data-key="${esc(l.key)}" aria-label="Mark ${esc(l.text)} done">✓</button>
         <button class="iconbtn" data-act="loopDrop" data-key="${esc(l.key)}" aria-label="Remove ${esc(l.text)} from the list">✕</button>
       </li>`;
@@ -1495,6 +1515,23 @@ document.addEventListener('click', (ev) => {
     case 'loopDrop':
       setLoop(b.dataset.key, 'dismissed'); toast('Removed from open loops', { label: 'Undo', act: 'loopUndo' }); lastLoop = b.dataset.key; render();
       break;
+    case 'loopEdit':
+      loopEditing = b.dataset.key; renderToday();
+      { const inp = $('#loopEditText'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } }
+      break;
+    case 'loopEditCancel':
+      loopEditing = null; renderToday();
+      break;
+    case 'loopEditSave': {
+      const v = String(($('#loopEditText') || {}).value || '').replace(/\s+/g, ' ').trim().replace(/[.!\s]+$/, '');
+      const key = b.dataset.key;
+      meta.loopEdits = meta.loopEdits || {};
+      const auto = (loopsIn(entries.filter(e => e.id === key.split('|')[0])).find(l => l.key === key) || {}).auto;
+      if (!v) { toast('Type the to-do, or tap ✕ to remove it'); break; }
+      if (v === auto) delete meta.loopEdits[key]; else meta.loopEdits[key] = v.charAt(0).toUpperCase() + v.slice(1);
+      saveMeta(); loopEditing = null; toast('To-do updated'); renderToday();
+      break;
+    }
     case 'loopUndo':
       if (lastLoop) { setLoop(lastLoop, ''); lastLoop = null; render(); }
       break;
@@ -1585,7 +1622,7 @@ document.addEventListener('click', (ev) => {
       break;
     case 'doWipe':
       entries = [];
-      delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.storySeen;
+      delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen;
       wrapQ = null;
       saveMeta();
       saveEntries();
@@ -1637,7 +1674,7 @@ function checkNewDay() {
   const fin = isFinal(t);
   if (fin !== lastFinal) { lastFinal = fin; needsRender = true; }
   // Don't redraw under someone who is typing or talking; try again on the next check.
-  if (!needsRender || editingId || dayEditing || voice.want || !['today', 'insights'].includes(currentTab)) return;
+  if (!needsRender || editingId || dayEditing || loopEditing || voice.want || !['today', 'insights'].includes(currentTab)) return;
   needsRender = false;
   render();
 }
