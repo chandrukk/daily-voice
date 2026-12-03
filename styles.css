@@ -357,3 +357,7 @@ select {
 /* Edit your day */
 .daycard.editing textarea { margin-top: 4px; }
 .top3in { display: block; width: 100%; font: inherit; font-size: 16px; padding: 10px 12px; margin: 4px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); }
+
+/* Shown when the Today screen is on an earlier day, so saving there is never a surprise. */
+.pastday { background: var(--warn-bg); color: var(--warn-text); border-radius: 12px; padding: 10px 12px; margin: 6px 0 8px; text-align: left; }
+.pastday p { margin: 0 0 8px; }

@@ -104,6 +104,7 @@ function longDate(k) {
 function daysBetween(a, b) {
   return Math.round((parseKey(b) - parseKey(a)) / 86400000);
 }
+const shortDay = (k) => k === todayKey() ? 'today' : k === addDays(todayKey(), -1) ? 'yesterday' : parseKey(k).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 const timeOf = (e) => new Date(e.ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const wordCount = (s) => (String(s).trim().match(/\S+/g) || []).length;
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -127,6 +128,53 @@ function tidy(text) {
 
 function entriesOn(k) {
   return entries.filter(e => entryDay(e) === k).sort((a, b) => b.ts.localeCompare(a.ts));
+}
+
+// newId() starts with Date.now(), so an entry's id tells when it was really said.
+function saidAt(e) {
+  const m = /^([0-9a-z]{8})[0-9a-z]{5}$/.exec(e.id);
+  if (!m) return null;
+  const ms = parseInt(m[1], 36);
+  return ms > Date.UTC(2025, 0, 1) && ms < Date.now() + 86400000 ? new Date(ms) : null;
+}
+// Entries saved while an earlier day was open got that day's date with the time you spoke.
+// Spot them: said on a later day than they're filed under, at the same clock time.
+function misfiled() {
+  const skip = new Set(meta.misfileKept || []);
+  return entries.filter(e => {
+    if (skip.has(e.id)) return false;
+    const said = saidAt(e);
+    if (!said) return false;
+    const filed = new Date(e.ts);
+    return dateKey(said) > entryDay(e) && said.getHours() === filed.getHours() && said.getMinutes() === filed.getMinutes();
+  });
+}
+function misfiledCardHTML(k) {
+  if (k !== todayKey()) return '';
+  const list = misfiled();
+  if (!list.length) return '';
+  const n = list.length;
+  const rows = list.slice().sort((a, b) => a.ts.localeCompare(b.ts)).map(e =>
+    `<li>Said <b>${esc(shortDay(dateKey(saidAt(e))))}, ${esc(timeOf(e))}</b>, filed under ${esc(shortDay(entryDay(e)))}: ${esc(e.text.length > 60 ? e.text.slice(0, 57) + '...' : e.text)}</li>`).join('');
+  return `<div class="card banner warn misfiled" aria-label="Entries on the wrong day">
+    <p><b>${n} entr${n === 1 ? 'y was' : 'ies were'} saved to an earlier day</b> than the day you said ${n === 1 ? 'it' : 'them'}.</p>
+    <ul class="small">${rows}</ul>
+    <div class="row between"><button class="btn link" data-act="keepMisfiled">Leave as is</button>
+      <button class="btn" data-act="moveMisfiled">Move to the right day</button></div>
+  </div>`;
+}
+function moveMisfiled() {
+  const list = misfiled();
+  const old = list.map(e => e.ts);
+  list.forEach(e => { e.ts = saidAt(e).toISOString(); });
+  if (!saveEntries()) { list.forEach((e, i) => { e.ts = old[i]; }); return; }
+  toast(`Moved ${list.length} entr${list.length === 1 ? 'y' : 'ies'} to the day you said ${list.length === 1 ? 'it' : 'them'}`);
+  render();
+}
+function keepMisfiled() {
+  meta.misfileKept = [...new Set([...(meta.misfileKept || []), ...misfiled().map(e => e.id)])];
+  saveMeta();
+  render();
 }
 
 function streak() {
@@ -354,7 +402,10 @@ function updateDraftButtons() {
   const ta = $('#draft');
   const has = !!(ta && ta.value.trim());
   const save = $('#saveEntry'), clear = $('#clearDraft');
-  if (save) save.disabled = !has;
+  if (save) {
+    save.disabled = !has;
+    save.textContent = viewDate === todayKey() ? 'Save entry' : `Save to ${shortDay(viewDate)}`;
+  }
   if (clear) clear.disabled = !has && !voice.want;
 }
 
@@ -596,8 +647,11 @@ let insightsKind = 'week';
 let insightsAnchor = todayKey();
 const weekStart = () => (meta.weekStart === 0 ? 0 : 1);
 
-function setTab(tab) {
+// Tapping the Today tab always lands on today. Only "Open" on a past day passes that day,
+// so an entry you say now can't quietly land on a day you looked at earlier.
+function setTab(tab, day) {
   if (voice.want && tab !== 'today') stopListening();
+  if (tab === 'today') viewDate = day || todayKey();
   currentTab = tab;
   editingId = null;
   confirmDeleteId = null;
@@ -926,14 +980,16 @@ function renderToday() {
   $('#title').textContent = 'Daily Voice';
   const draft = voice.want ? joinText(voice.base, voice.final) : draftText();
   const hint = voice.supported && !meta.voiceFail
-    ? (k === t ? 'Say what you did, how you feel, or how work went.' : `Saving now adds this entry to ${esc(k === addDays(t, -1) ? 'yesterday' : longDate(k))}.`)
-    : (k === t ? 'Tap the mic, then the mic key on your keyboard, and talk.' : `Saving now adds this entry to ${esc(k === addDays(t, -1) ? 'yesterday' : longDate(k))}.`);
+    ? (k === t ? 'Say what you did, how you feel, or how work went.' : '')
+    : (k === t ? 'Tap the mic, then the mic key on your keyboard, and talk.' : '');
 
   app.innerHTML = `
     ${backupBanner()}
     <div class="card recorder">
       <button class="mic${voice.want ? ' on' : ''}" id="mic" data-act="mic" aria-label="${voice.want ? 'Stop listening' : (keyboardMode() ? 'Talk with the keyboard mic' : 'Start talking')}">${voice.want ? STOP_SVG : MIC_SVG}</button>
       <p class="mic-label" id="micLabel">${voice.want ? 'Listening. Tap to stop.' : (draft ? 'Tap to add more' : 'Tap and talk')}</p>
+      ${k !== t ? `<div class="pastday" role="status"><p>📅 You're on <b>${esc(longDate(k))}</b>. What you save now goes to that day.</p>
+        <button class="btn secondary" data-act="goToday">Back to today</button></div>` : ''}
       ${wrapQ && k === t ? `<div class="wrapq"><p class="small muted">🌙 One question to end your day</p><p class="q">${esc(wrapQ.q)}</p>
         <div class="row end"><button class="btn link" data-act="wrapSkip">Skip</button></div></div>` : `<p class="muted small mic-hint">${hint}</p>`}
       ${voiceNoteHTML()}
@@ -942,11 +998,12 @@ function renderToday() {
         <div class="interim small" id="interim"></div>
         <div class="row between">
           <button class="btn link" id="clearDraft" data-act="clearDraft">Clear</button>
-          <button class="btn" id="saveEntry" data-act="saveEntry">Save entry</button>
+          <button class="btn" id="saveEntry" data-act="saveEntry">${k === t ? 'Save entry' : `Save to ${esc(shortDay(k))}`}</button>
         </div>
       </div>
     </div>
 
+    ${misfiledCardHTML(k)}
     ${storyBannerHTML(k)}
     ${wrapCardHTML(k, list)}
     ${dayCardHTML(k, list)}
@@ -1269,6 +1326,12 @@ document.addEventListener('click', (ev) => {
       $('#interim').textContent = '';
       renderRecorderState();
       break;
+    case 'moveMisfiled':
+      moveMisfiled();
+      break;
+    case 'keepMisfiled':
+      keepMisfiled();
+      break;
     case 'prevDay':
       viewDate = addDays(viewDate, -1); editingId = null; renderToday();
       break;
@@ -1279,7 +1342,7 @@ document.addEventListener('click', (ev) => {
       viewDate = todayKey(); renderToday();
       break;
     case 'openDay':
-      viewDate = b.dataset.day; setTab('today');
+      setTab('today', b.dataset.day);
       break;
     case 'edit':
       editingId = id; confirmDeleteId = null; render();
@@ -1578,11 +1641,16 @@ function checkNewDay() {
   needsRender = false;
   render();
 }
+function backToToday() {
+  const t = todayKey();
+  if (viewDate !== t && !editingId && !dayEditing && !voice.want && !draftText().trim()) { viewDate = t; needsRender = true; }
+  checkNewDay();
+}
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (voice.want) stopListening(); }
-  else checkNewDay();
+  else backToToday();
 });
-window.addEventListener('pageshow', checkNewDay);
+window.addEventListener('pageshow', backToToday);
 setInterval(checkNewDay, 60000);
 
 // ---------- Day video ----------
