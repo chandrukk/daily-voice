@@ -220,6 +220,22 @@ test('open loops: feelings and rest are not to-dos', () => {
   assert.deepEqual(I.openLoops('Went for a walk.'), []);
 });
 
+test('open loops: past events are not to-dos', () => {
+  assert.deepEqual(I.openLoops('I got to wave to the bus driver today.'), []);
+  assert.deepEqual(I.openLoops('I was going to call mom but forgot. I had to wait an hour.'), []);
+  assert.deepEqual(I.openLoops('I should have called her. She needs to fix the car.'), []);
+});
+
+test('open loops: phrases that make no sense are left out', () => {
+  assert.deepEqual(I.openLoops('I need to Jokerware game.'), []);
+  assert.deepEqual(I.openLoops('I need to um like the thing. I have to do it.'), []);
+  assert.deepEqual(I.openLoops('I will email Priya about the report. I have to pick up the kids at 3.'),
+    ['Email Priya about the report', 'Pick up the kids at 3']);
+  assert.ok(I.makesSense('Call the dentist'));
+  assert.ok(!I.makesSense('Call the the dentist'));
+  assert.ok(!I.makesSense('Jokerware... game'));
+});
+
 test('open loops: a later "done" item closes the loop', () => {
   assert.ok(I.loopClosedBy('Call the dentist', 'Called the dentist'));
   assert.ok(I.loopClosedBy('Pay the water bill', 'Paid the water bill'));
