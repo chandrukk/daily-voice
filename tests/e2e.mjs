@@ -282,6 +282,44 @@ await page.click('[data-act="reelClose"]');
 check(await page.locator('.reel-overlay').count() === 0, 'Day video closes');
 await page.click('.tabbar [data-tab="settings"]');
 
+// Entries land on the day you say them, even after looking at an earlier day.
+const todayCount = async () => page.evaluate(() => {
+  const d = new Date(), k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return JSON.parse(localStorage.getItem('dv.entries')).filter(e => { const x = new Date(e.ts); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}` === k; }).length;
+});
+await page.click('.tabbar [data-tab="history"]');
+await page.locator('[data-act="openDay"]').nth(1).click();
+check(await page.locator('.pastday').count() === 1, 'an earlier day shows a clear "you are on" notice');
+await page.fill('#draft', 'Testing the save button label');
+await page.dispatchEvent('#draft', 'input');
+check(/^Save to /.test(await page.locator('#saveEntry').innerText()), 'Save button names the earlier day');
+await page.click('[data-act="clearDraft"]');
+await page.click('.tabbar [data-tab="history"]');
+await page.click('.tabbar [data-tab="today"]');
+check(await page.locator('.day-nav h2').innerText() === 'Today' && await page.locator('.pastday').count() === 0, 'tapping the Today tab goes back to today');
+const nToday = await todayCount();
+await page.fill('#draft', 'Did the laundry after dinner');
+await page.dispatchEvent('#draft', 'input');
+await page.click('#saveEntry');
+check(await todayCount() === nToday + 1, 'an entry saved from the Today tab lands on today');
+await page.click('[data-act="prevDay"]');
+await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+check(await page.locator('.day-nav h2').innerText() === 'Today', 'coming back to the app shows today');
+// An entry said today but filed on yesterday (the old bug) gets a one-tap fix.
+await page.evaluate(() => {
+  const list = JSON.parse(localStorage.getItem('dv.entries'));
+  const said = new Date(); const filed = new Date(said); filed.setDate(filed.getDate() - 1);
+  list.push({ id: said.getTime().toString(36) + 'abcde', ts: filed.toISOString(), text: 'Walked the dog, said today but filed yesterday.' });
+  localStorage.setItem('dv.entries', JSON.stringify(list));
+});
+await page.reload();
+const mis = page.locator('.misfiled');
+check(await mis.count() === 1 && /1 entry was saved to an earlier day/.test(await mis.innerText()), 'mis-filed entry is spotted');
+if (shots) await mis.screenshot({ path: `${shots}/misfiled.png` });
+const before2 = await todayCount();
+await mis.locator('[data-act="moveMisfiled"]').click();
+check(await todayCount() === before2 + 1 && await page.locator('.misfiled').count() === 0, 'Move puts it on the day it was said');
+
 // Wide layout overflow check
 const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
 check(!overflow, 'no sideways scrolling');
