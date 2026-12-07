@@ -58,15 +58,29 @@ const errors = [];
 const page = await ctx.newPage();
 page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+// Read and write the app's IndexedDB from tests (F2).
+await ctx.addInitScript(() => {
+  const open = () => new Promise((res, rej) => { const r = indexedDB.open('daily-voice', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  window.__dvGet = async (k) => { const db = await open(); return new Promise((res) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => { res(r.result); db.close(); }; }); };
+  window.__dvSet = async (k, v) => { const db = await open(); return new Promise((res) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = () => { res(true); db.close(); }; }); };
+});
 await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 
 // Fixed clock: first the afternoon (day so far), then the evening (after the 9 PM cutoff).
 const now = new Date();
 const atHour = (h, m = 0) => new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
 await page.clock.setFixedTime(atHour(14));
-await page.goto(base);
+// Seed localStorage the way the app stored entries before the move to IndexedDB (F2), then open the app:
+// the first open moves everything into IndexedDB.
+await page.goto(base + 'manifest.webmanifest');
 await page.evaluate((entries) => { localStorage.setItem('dv.entries', JSON.stringify(entries)); localStorage.setItem('dv.meta', JSON.stringify({ lastBackup: new Date().toISOString() })); }, seed());
-await page.reload();
+await page.goto(base);
+await page.waitForSelector('.recorder');
+{
+  const st = await page.evaluate(async () => ({ idb: ((await __dvGet('dv.entries')) || []).length, moved: !!(await __dvGet('movedAt')),
+    ls: localStorage.getItem('dv.entries'), copy: (JSON.parse(localStorage.getItem('dv.entries.premove') || '[]')).length }));
+  check(st.moved && st.idb > 20 && st.ls === null && st.copy === st.idb, `F2: entries moved to IndexedDB (${st.idb}), old copy kept (${st.copy})`);
+}
 if (shots) await mkdir(shots, { recursive: true });
 
 // Before the cutoff: "day so far", no top 3 yet, plain labels
@@ -79,7 +93,7 @@ check(/^You talked about .+ in \d+ update/.test(await sofar.locator('.tagline').
 check(await page.locator('.wrapcard').count() === 0, 'no wrap-up before the cutoff');
 // Leave the app open (or come back to it) across the cutoff: the card updates without a reload.
 await page.clock.setFixedTime(atHour(21, 5));
-await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+await page.evaluate(async () => document.dispatchEvent(new Event('visibilitychange')));
 check(/Your day$/.test(await page.locator('.daycard h2').innerText()) && await page.locator('.wrapcard').count() === 1,
   'coming back after 9 PM switches to "Your day" and the wrap-up');
 if (shots) await page.screenshot({ path: `${shots}/today-sofar.png`, fullPage: true });
@@ -125,7 +139,7 @@ await page.fill('#editText', 'Took my younger kid to the soccer class.');
 await page.click('[data-act="saveEdit"]');
 check(/Fixed “anger kit”/.test(await page.locator('#toast').innerText()), 'edit offers Always fix');
 await page.locator('.toast [data-act="addFix"]').click();
-const fixed = await page.evaluate(() => JSON.parse(localStorage.getItem('dv.entries')).filter(e => /younger kid/.test(e.text)).length);
+const fixed = await page.evaluate(async () => (await __dvGet('dv.entries')).filter(e => /younger kid/.test(e.text)).length);
 check(fixed === 2, 'the fix is applied to the other entry that had it');
 await page.fill('#draft', 'Picked up the anger kit from practice.');
 await page.click('#saveEntry');
@@ -143,9 +157,9 @@ check(/Movie night with my wife/.test(await card.locator('.top3').innerText()), 
 check(/Your words/.test(await card.innerText()), 'card shows it uses your words');
 await page.reload();
 check(/Big win at work/.test(await page.locator('.daycard .summary').innerText()), 'edits survive reload');
-check(await page.evaluate(() => {
+check(await page.evaluate(async () => {
   const k = new Date(); const day = k.getFullYear() + '-' + String(k.getMonth() + 1).padStart(2, '0') + '-' + String(k.getDate()).padStart(2, '0');
-  const m = JSON.parse(localStorage.getItem('dv.meta')); const ents = JSON.parse(localStorage.getItem('dv.entries'));
+  const m = (await __dvGet('dv.meta')); const ents = (await __dvGet('dv.entries'));
   const items = window.Reel.plan(ents, day, window.Insights, { pins: (m.pins || {})[day], edit: m.dayEdits[day] }).beats.map(b => b.item);
   return items.includes('Movie night with my wife');
 }), 'day video uses your top 3 wording');
@@ -158,7 +172,7 @@ await page.click('[data-act="dayEditSave"]');
 check(/Movie night/.test(await page.locator('.daycard .top3').innerText()), 'editing only one top-3 line keeps it');
 await page.locator('.daycard [data-act="dayEdit"]').click();
 await page.click('[data-act="dayEditSave"]');
-check(await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('dv.meta')).dayEdits).every(e => !e.summary)),
+check(await page.evaluate(async () => Object.values((await __dvGet('dv.meta')).dayEdits).every(e => !e.summary)),
   'saving again without changes keeps the summary automatic');
 await page.locator('.daycard [data-act="dayEdit"]').click();
 await page.click('[data-act="dayEditReset"]');
@@ -189,7 +203,7 @@ check(await page.locator('.entry').count() === before, 'Undo brings it back');
 
 // Copy for Claude
 await page.locator('.daycard [data-act="copyClaude"]').click();
-const clip = await page.evaluate(() => navigator.clipboard.readText());
+const clip = await page.evaluate(async () => navigator.clipboard.readText());
 check(/Summarize my day/.test(clip) && /quarterly report/.test(clip), 'Copy for Claude puts the day on the clipboard');
 
 // Save a new entry gets analyzed straight away
@@ -240,7 +254,7 @@ await page.click('[data-act="reelClose"]');
 // Settings: week start, CSV columns, backup v2
 await page.click('.tabbar [data-tab="settings"]');
 await page.click('[data-act="setWeekStart"][data-v="0"]');
-check(await page.evaluate(() => JSON.parse(localStorage.getItem('dv.meta')).weekStart === 0), 'week start saved');
+check(await page.evaluate(async () => (await __dvGet('dv.meta')).weekStart === 0), 'week start saved');
 const dl = page.waitForEvent('download');
 await page.click('[data-act="csv"]');
 const csvPath = await (await dl).path();
@@ -253,7 +267,7 @@ check(backup.version === 3 && backup.entries.some(e => e.tags && e.tags.includes
 check(backup.fixes.length === 1 && backup.wraps && backup.loops && typeof backup.dayEdits === 'object', 'backup keeps fixes, edits, wrap-ups and loops');
 check(Object.values(backup.loopEdits || {}).includes('Call the dentist about the cleaning'), 'backup keeps your fixed loop wording');
 await page.click('[data-act="setCutoff"][data-v="22"]');
-check(await page.evaluate(() => JSON.parse(localStorage.getItem('dv.meta')).cutoff === 22), 'cutoff setting saved');
+check(await page.evaluate(async () => (await __dvGet('dv.meta')).cutoff === 22), 'cutoff setting saved');
 check(/“anger kit” → “younger kid”/.test(await page.locator('.fixes').innerText()), 'Settings lists remembered fixes');
 if (shots) await page.screenshot({ path: `${shots}/settings.png`, fullPage: true });
 await page.click('[data-act="setCutoff"][data-v="21"]');
@@ -303,9 +317,9 @@ check(await page.locator('.reel-overlay').count() === 0, 'Day video closes');
 await page.click('.tabbar [data-tab="settings"]');
 
 // Entries land on the day you say them, even after looking at an earlier day.
-const todayCount = async () => page.evaluate(() => {
+const todayCount = async () => page.evaluate(async () => {
   const d = new Date(), k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  return JSON.parse(localStorage.getItem('dv.entries')).filter(e => { const x = new Date(e.ts); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}` === k; }).length;
+  return (await __dvGet('dv.entries')).filter(e => { const x = new Date(e.ts); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}` === k; }).length;
 });
 await page.click('.tabbar [data-tab="history"]');
 await page.locator('[data-act="openDay"]').nth(1).click();
@@ -323,14 +337,14 @@ await page.dispatchEvent('#draft', 'input');
 await page.click('#saveEntry');
 check(await todayCount() === nToday + 1, 'an entry saved from the Today tab lands on today');
 await page.click('[data-act="prevDay"]');
-await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+await page.evaluate(async () => document.dispatchEvent(new Event('visibilitychange')));
 check(await page.locator('.day-nav h2').innerText() === 'Today', 'coming back to the app shows today');
 // An entry said today but filed on yesterday (the old bug) gets a one-tap fix.
-await page.evaluate(() => {
-  const list = JSON.parse(localStorage.getItem('dv.entries'));
+await page.evaluate(async () => {
+  const list = (await __dvGet('dv.entries'));
   const said = new Date(); const filed = new Date(said); filed.setDate(filed.getDate() - 1);
   list.push({ id: said.getTime().toString(36) + 'abcde', ts: filed.toISOString(), text: 'Walked the dog, said today but filed yesterday.' });
-  localStorage.setItem('dv.entries', JSON.stringify(list));
+  await __dvSet('dv.entries', list);
 });
 await page.reload();
 const mis = page.locator('.misfiled');
@@ -368,11 +382,11 @@ await page.click('.tabbar [data-tab="settings"]');
 await page.click('[data-act="setFollow"][data-v="1"]');
 
 // K4: "How did it go?" for a plan mentioned yesterday
-await page.evaluate(() => {
-  const list = JSON.parse(localStorage.getItem('dv.entries'));
+await page.evaluate(async () => {
+  const list = (await __dvGet('dv.entries'));
   const y = new Date(); y.setDate(y.getDate() - 1); y.setHours(19, 0, 0, 0);
   list.push({ id: 'cb1', ts: y.toISOString(), text: 'Parent teacher meeting tomorrow evening, a bit nervous.' });
-  localStorage.setItem('dv.entries', JSON.stringify(list));
+  await __dvSet('dv.entries', list);
 });
 await page.reload();
 const cb = page.locator('.callbacks');
@@ -383,7 +397,7 @@ check(/You mentioned “parent teacher meeting”/.test(await page.locator('.fol
 await page.fill('#draft', 'It went well, the teacher said she is doing great in reading.');
 await page.dispatchEvent('#draft', 'input');
 await page.click('#saveEntry');
-check(await page.locator('.callbacks').count() === 0 && await page.evaluate(() => JSON.parse(localStorage.getItem('dv.meta')).callbacks.cb1 !== undefined || Object.keys(JSON.parse(localStorage.getItem('dv.meta')).callbacks).some(k => k.startsWith('cb1|'))), 'answering closes the callback');
+check(await page.locator('.callbacks').count() === 0 && await page.evaluate(async () => (await __dvGet('dv.meta')).callbacks.cb1 !== undefined || Object.keys((await __dvGet('dv.meta')).callbacks).some(k => k.startsWith('cb1|'))), 'answering closes the callback');
 await page.click('[data-act="followSkip"]').catch(() => {});
 
 // K5: backup status on Today
@@ -412,13 +426,100 @@ await page.click('[data-act="reelClose"]');
 await page.click('.tabbar [data-tab="today"]');
 check(await page.locator('[data-act="openWrapped"]').count() === 0, 'the Wrapped banner goes away once seen');
 
+// K8: Ask your journal
+await page.click('.tabbar [data-tab="history"]');
+check(await page.locator('.askcard .chip').count() >= 4, 'Ask your journal shows example questions');
+await page.fill('#askInput', 'When did I last call the dentist?');
+await page.press('#askInput', 'Enter');
+check(/^Last on /.test(await page.locator('.askanswer .ans').innerText().catch(() => '')), 'asking "when did I last…" gives a date');
+check(/dentist/i.test(await page.locator('.askrows').innerText()), 'the answer shows the words behind it');
+if (shots) await page.locator('.askcard').screenshot({ path: `${shots}/ask.png` });
+await page.click('[data-act="askClear"]');
+await page.locator('.askcard .chip', { hasText: 'What did I do last week?' }).click();
+check(/You journaled \d+ days? last week/.test(await page.locator('.askanswer .ans').innerText()), 'example question: what did I do last week');
+await page.fill('#askInput', 'How often did I go for a walk this month?');
+await page.press('#askInput', 'Enter');
+check(/^On \d+ days? this month/.test(await page.locator('.askanswer .ans').innerText()), 'how often counts days');
+await page.locator('.askrows [data-act="openDay"]').first().click();
+check(await page.locator('.recorder').count() === 1, 'tapping a date opens that day');
+
+// K10: theme threads
+await page.click('.tabbar [data-tab="insights"]');
+await page.click('[data-act="insKind"][data-kind="month"]');
+await page.locator('.themebtn').first().click();
+const sheetBox = page.locator('.reel-box.sheet.tall');
+check(/Came up on \d+ days?/.test(await sheetBox.innerText()) && /Month by month/.test(await sheetBox.innerText()), 'tapping a theme opens its story');
+check(/It started with/.test(await sheetBox.innerText()), 'the theme story says when it started');
+if (shots) await page.screenshot({ path: `${shots}/theme.png` });
+await page.click('[data-act="sheetClose"]');
+check(await page.locator('.reel-box.sheet.tall').count() === 0, 'the theme story closes');
+
+// K7: people
+const ppl = page.locator('.card.people');
+check(await ppl.count() === 1, 'Insights has a People card');
+await page.fill('#personInput', 'my wife');
+await page.press('#personInput', 'Enter');
+check(/My wife/.test(await page.locator('.peoplelist').innerText().catch(() => '')), 'adding "my wife" lists her with this month\'s mentions');
+await page.locator('.personbtn', { hasText: 'My wife' }).click();
+check(/Came up on \d+ days?/.test(await sheetBox.innerText()) && /Recent mentions/.test(await sheetBox.innerText()), 'a person page shows how often and recent mentions');
+check(/movie/i.test(await sheetBox.innerText()), 'the person page shows what was said');
+if (shots) await page.screenshot({ path: `${shots}/person.png` });
+await page.click('[data-act="sheetClose"]');
+await page.fill('#personInput', 'Ravi');
+await page.press('#personInput', 'Enter');
+check(await page.evaluate(async () => (await __dvGet('dv.meta')).people.length === 2), 'people are saved');
+await page.locator('.card.people [data-act="openPerson"]', { hasText: 'Ravi' }).first().click();
+await page.click('[data-act="personRemove"]');
+check(await page.evaluate(async () => (await __dvGet('dv.meta')).people.length === 1), 'a person can be removed');
+
+// K11: morning intention, then the wrap-up asks about it
+await page.clock.setFixedTime(atHour(9));
+await page.goto(base);
+await page.waitForSelector('.recorder');
+check(await page.locator('.intentcard').count() === 1, 'in the morning Today asks for an intention');
+await page.fill('#intentInput', 'I want to finish the slides for Friday');
+await page.press('#intentInput', 'Enter');
+check(/Today I want to: Finish the slides for Friday/.test(await page.locator('.intentline').innerText().catch(() => '')), 'the intention shows on Today');
+if (shots) await page.screenshot({ path: `${shots}/intention.png` });
+await page.evaluate(async () => {
+  const m = await __dvGet('dv.meta');
+  const d = new Date(); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (m.wraps) delete m.wraps[k];
+  await __dvSet('dv.meta', m);
+});
+await page.clock.setFixedTime(atHour(21, 40));
+await page.goto(base);
+await page.waitForSelector('.recorder');
+await page.click('[data-act="wrapStart"]');
+check(/This morning you wanted to/.test(await page.locator('.intentask').innerText().catch(() => '')), 'the wrap-up asks if the intention happened');
+await page.click('[data-act="intentNotYet"]');
+await page.click('[data-act="wrapClose"]');
+check(/Finish the slides for Friday/.test(await page.locator('.loopscard').innerText().catch(() => '')) && /intention from/.test(await page.locator('.loopscard').innerText()), '"Not yet" moves it to open loops');
+await page.locator('.loopscard li', { hasText: 'Finish the slides' }).locator('[data-act="loopDone"]').click();
+check(await page.locator('.loopscard li', { hasText: 'Finish the slides' }).count() === 0, 'the intention loop can be closed');
+
+// Share Year Wrapped as a picture
+await page.click('.tabbar [data-tab="insights"]');
+await page.click('[data-act="insKind"][data-kind="year"]');
+await page.click('[data-act="openWrapped"]');
+const picDl = page.waitForEvent('download', { timeout: 10000 }).catch(() => null);
+await page.click('[data-act="wrappedShare"]');
+const pic = await picDl;
+if (pic) {
+  const fp = await pic.path();
+  const { statSync } = await import('node:fs');
+  check(/wrapped\.png$/.test(pic.suggestedFilename()) && statSync(fp).size > 30000, `Wrapped picture saved (${Math.round(statSync(fp).size / 1024)} KB)`);
+  if (shots) { const { copyFileSync } = await import('node:fs'); copyFileSync(fp, `${shots}/wrapped-share.png`); }
+} else check(false, 'Wrapped picture saved');
+await page.click('[data-act="storyClose"]');
+
 // Updates: a newer version on the server shows a bar (or refreshes when idle)
 check(/App version \d{4}\./.test(await (async () => { await page.click('.tabbar [data-tab="settings"]'); return page.locator('#app').innerText(); })()), 'Settings shows the app version');
 await page.click('.tabbar [data-tab="today"]');
 await page.route('**/version.js?*', r => r.fulfill({ status: 200, contentType: 'text/javascript', body: "self.DV_VERSION = '2099.01.01.1';" }));
 await page.fill('#draft', 'Half-written thought');
 await page.dispatchEvent('#draft', 'input');
-await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+await page.evaluate(async () => document.dispatchEvent(new Event('visibilitychange')));
 await page.waitForSelector('#updbar', { timeout: 5000 }).catch(() => {});
 check(await page.locator('#updbar').count() === 1, 'a newer version shows "New version ready" while you are typing');
 await page.fill('#draft', '');
@@ -430,7 +531,7 @@ await page.waitForLoadState('load');
 await page.unroute('**/version.js?*');
 
 // Wide layout overflow check
-const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+const overflow = await page.evaluate(async () => document.documentElement.scrollWidth > window.innerWidth + 1);
 check(!overflow, 'no sideways scrolling');
 
 check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`);

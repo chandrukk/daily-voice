@@ -891,7 +891,7 @@
       `## ${fmtDay(d.day)}\n${d.summary}\nTags: ${d.tags.map(t => t.tag).join(', ')}. Mood: ${moodLabel(d.mood.avg)}.`)).join('\n');
   }
 
-  const api = { yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+  const api = { words, stem, clauses, capFirst, isDup, trimTail, ROUTINE, IMPORTANT, KID_RE, MONTHS, WEEKDAYS, dayOf, yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
     periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Insights = api;

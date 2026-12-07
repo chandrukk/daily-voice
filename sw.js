@@ -1,7 +1,7 @@
 // Offline support: serve the app shell from cache, refresh it in the background.
 importScripts('version.js'); // sets self.DV_VERSION
 const CACHE = 'daily-voice-' + self.DV_VERSION;
-const SHELL = ['./', 'index.html', 'version.js', 'styles.css', 'insights.js', 'reel.js', 'app.js', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'version.js', 'styles.css', 'insights.js', 'explore.js', 'reel.js', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
