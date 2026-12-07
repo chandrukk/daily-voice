@@ -362,3 +362,38 @@ select {
 .pastday { background: var(--warn-bg); color: var(--warn-text); border-radius: 12px; padding: 10px 12px; margin: 6px 0 8px; text-align: left; }
 .pastday p { margin: 0 0 8px; }
 .loops li.loopedit input { flex: 1; min-width: 0; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; }
+
+/* Insights v2: mood faces, themes, videos */
+.videobtn { width: 100%; margin: 8px 0 10px; font-size: 1rem; }
+.card.videos { border: 2px solid var(--brand); }
+.vbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.vbtns .btn { min-height: 44px; white-space: nowrap; padding-left: 8px; padding-right: 8px; }
+.vbtns .btn:first-child { grid-column: 1 / -1; }
+.moodhead { font-size: 1.05rem; margin: 2px 0 4px; }
+.mgrid { display: grid; gap: 6px; margin: 10px 0 6px; }
+.mgrid.week { grid-template-columns: repeat(7, 1fr); }
+.mgrid.month { grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.mgrid.year { grid-template-columns: repeat(4, 1fr); }
+.mgrid .mh { text-align: center; font-size: .7rem; color: var(--muted); }
+.mtile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 44px;
+  border-radius: 10px; border: 2px solid var(--line); background: transparent; color: inherit; font: inherit; padding: 4px 2px; }
+button.mtile { cursor: pointer; }
+.mtile .mt-l { font-size: .68rem; color: var(--muted); }
+.mtile .mt-e { font-size: 1.25rem; line-height: 1.2; }
+.mtile .mt-s { font-size: .62rem; color: var(--muted); }
+.mtile.empty { border-style: dashed; opacity: .55; }
+.mtile.mn2 { border-color: var(--m-n2); background: color-mix(in srgb, var(--m-n2) 14%, transparent); }
+.mtile.mn1 { border-color: var(--m-n1); background: color-mix(in srgb, var(--m-n1) 14%, transparent); }
+.mtile.m0 { border-color: var(--m-0); background: color-mix(in srgb, var(--m-0) 12%, transparent); }
+.mtile.m1 { border-color: var(--m-1); background: color-mix(in srgb, var(--m-1) 14%, transparent); }
+.mtile.m2 { border-color: var(--m-2); background: color-mix(in srgb, var(--m-2) 16%, transparent); }
+.mgrid.month .mtile { min-height: 40px; padding: 2px; }
+.mgrid.month .mtile .mt-e { font-size: 1rem; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0; }
+.legend .lg { white-space: nowrap; }
+ul.links { margin: 4px 0 6px; padding-left: 0; list-style: none; }
+ul.links li { margin: 4px 0; }
+.themelist { padding-left: 1.3em; margin: 8px 0 0; }
+.themelist li { margin: 0 0 12px; }
+.themelist li > span { display: block; margin-top: 3px; }
+.themelist .ex { color: var(--ink, inherit); }

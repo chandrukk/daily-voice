@@ -880,14 +880,15 @@ function dayCardHTML(k, list) {
       <div><span class="k">Overall mood</span><span class="v small">${MOOD_EMOJI[Math.round(d.mood.avg)]} ${esc(I.moodLabel(d.mood.avg))}</span></div>
     </div>`;
   const tagLine = I.tagSentence(d.tags) ? `<p class="small muted tagline">${esc(I.tagSentence(d.tags))}</p>` : '';
-  const buttons = `<div class="row between">
-      <button class="btn secondary" data-act="openReel" data-day="${k}">🎬 ${final ? 'Day video' : 'Day so far video'}</button>
+  const videoBtn = `<button class="btn videobtn" data-act="openReel" data-day="${k}">🎬 Watch your ${final ? 'day' : 'day so far'} video</button>`;
+  const buttons = `<div class="row end">
       <button class="btn link" data-act="copyClaude" data-kind="day" data-day="${k}">Copy for Claude</button>
     </div>`;
   if (!final) {
     const done = d.items.slice(0, 6);
     return `<div class="card daycard" aria-label="Your day so far">
       <div class="row between"><h2>Your day so far</h2><span class="source">On-device</span></div>
+      ${videoBtn}
       ${done.length ? `<h3 class="sub">Done so far</h3><ul class="sofar">${done.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p class="muted small">Nothing done yet. Say what you did and it shows up here.</p>'}
       ${glance}${moodStrip(list)}${tagLine}
       <p class="lockin small">🔒 Your summary and top 3 lock in at ${cutoffLabel()}, when the day is done.</p>
@@ -913,6 +914,7 @@ function dayCardHTML(k, list) {
   const mine = d.edited.summary || d.edited.top3;
   return `<div class="card daycard" aria-label="Your day">
     <div class="row between"><h2>Your day</h2><span class="source">${isWrapped(k) ? '🌙 Wrapped up' : mine ? '✏️ Your words' : 'On-device'}</span></div>
+    ${videoBtn}
     <p class="summary">${esc(d.summary)}</p>
     ${d.top3.length ? `<h3 class="sub">Top 3</h3><ol class="top3">${d.top3.map(t => `<li><b>${t.pinned ? '★ ' : ''}${esc(t.text)}</b> <span class="muted small">${esc(t.why)}</span></li>`).join('')}</ol>` : ''}
     <div class="row end"><button class="btn link" data-act="dayEdit" data-day="${k}">✏️ Edit summary and top 3</button></div>
@@ -1107,7 +1109,8 @@ function renderHistoryResults() {
       return `<div class="card daygroup">
         <div class="row between">
           <h3>${esc(longDate(k))} <span class="count">· ${list.length}</span></h3>
-          <button class="btn link" data-act="openDay" data-day="${k}">Open</button>
+          <span class="row"><button class="btn link" data-act="openReel" data-day="${k}" aria-label="Watch the video for ${esc(longDate(k))}">🎬 Video</button>
+          <button class="btn link" data-act="openDay" data-day="${k}">Open</button></span>
         </div>
         ${d ? `<p class="gist">${MOOD_EMOJI[Math.round(d.mood.avg)]} ${esc(d.summary)}</p>` : ''}
         ${list.map(e => entryHTML(e, q)).join('')}
@@ -1124,39 +1127,79 @@ function periodTitle(p) {
   return `${f(s)} to ${f(e)}`;
 }
 
-function moodChart(p) {
-  const w = 320, h = 120, padL = 30, padR = 8, padT = 8, padB = 18;
-  const y = (v) => padT + (2 - v) * (h - padT - padB) / 4;
-  const labels = [2, 0, -2].map(v => `<text x="${padL - 4}" y="${y(v) + 4}" class="lbl" text-anchor="end">${MOOD_EMOJI[v]}</text>`).join('');
-  const grid = [2, 1, 0, -1, -2].map(v => `<line x1="${padL}" x2="${w - padR}" y1="${y(v)}" y2="${y(v)}" class="${v === 0 ? 'axis' : 'grid'}"/>`).join('');
-  if (p.kind === 'year') {
-    const bw = (w - padL - padR) / 12;
-    const bars = p.byMonth.map((m, i) => {
-      const x = padL + i * bw;
-      const name = new Date(2000, i, 1).toLocaleDateString(undefined, { month: 'narrow' });
-      if (m.mood == null) return `<text x="${x + bw / 2}" y="${h - 4}" class="lbl" text-anchor="middle">${name}</text>`;
-      const y0 = y(0), y1 = y(m.mood);
-      return `<rect x="${x + 3}" y="${Math.min(y0, y1)}" width="${bw - 6}" height="${Math.max(2, Math.abs(y1 - y0))}" rx="2" class="bar ${moodClass(m.mood)}"><title>${esc(I.moodLabel(m.mood))}, ${m.days} days</title></rect>
-        <text x="${x + bw / 2}" y="${h - 4}" class="lbl" text-anchor="middle">${name}</text>`;
-    }).join('');
-    return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Average mood by month">${grid}${labels}${bars}</svg>`;
+// Mood you can read at a glance: one face per day (or per month in a year), coloured by mood.
+const MOOD_LEGEND = `<p class="legend small muted">${[2, 1, 0, -1, -2].map(m => `<span class="lg ${moodClass(m)}">${MOOD_EMOJI[m]} ${I.moodLabel(m)}</span>`).join(' ')}</p>`;
+function moodTile(label, mood, sub, day) {
+  const has = mood != null;
+  const inner = `<span class="mt-l">${esc(label)}</span><span class="mt-e">${has ? MOOD_EMOJI[Math.round(mood)] : '·'}</span>${sub ? `<span class="mt-s">${esc(sub)}</span>` : ''}`;
+  const cls = `mtile ${has ? moodClass(mood) : 'empty'}`;
+  const aria = `${label}: ${has ? I.moodLabel(mood) : 'no entries'}`;
+  return day && has ? `<button class="${cls}" data-act="openDay" data-day="${day}" aria-label="${esc(aria)}. Open this day">${inner}</button>` : `<span class="${cls}" aria-label="${esc(aria)}">${inner}</span>`;
+}
+function moodView(p) {
+  const why = (d) => (d && d.top3[0] ? ` (${lower1(d.top3[0].text)})` : '');
+  const fmt = (k) => I.parseKey(k).toLocaleDateString(undefined, p.kind === 'week' ? { weekday: 'long' } : { month: 'short', day: 'numeric' });
+  let head = `<p class="moodhead">Mostly <b>${esc(I.moodLabel(p.moodAvg).toLowerCase())}</b> ${MOOD_EMOJI[Math.round(p.moodAvg)]} this ${p.kind}.</p>`;
+  if (p.best && p.worst && p.best.day !== p.worst.day && p.best.mood.avg - p.worst.mood.avg >= 0.5) {
+    head += `<p class="small">Best day: <b>${esc(fmt(p.best.day))}</b>${esc(why(p.best))}. Toughest: <b>${esc(fmt(p.worst.day))}</b>${esc(why(p.worst))}.</p>`;
   }
-  const days = [];
-  for (let k = p.start; k <= p.end; k = addDays(k, 1)) days.push(k);
-  const x = (i) => padL + (days.length === 1 ? 0 : i * (w - padL - padR) / (days.length - 1));
-  const pts = days.map((k, i) => p.moodByDay[k] === undefined ? null : [x(i), y(p.moodByDay[k]), p.moodByDay[k]]).filter(Boolean);
-  const roll = days.map((k, i) => p.rolling[k] === undefined ? null : `${x(i).toFixed(1)},${y(p.rolling[k]).toFixed(1)}`).filter(Boolean);
-  const ticks = days.map((k, i) => {
-    const d = I.parseKey(k);
-    const show = p.kind === 'week' || d.getDate() === 1 || d.getDate() % 7 === 1;
-    return show ? `<text x="${x(i)}" y="${h - 4}" class="lbl" text-anchor="middle">${p.kind === 'week' ? d.toLocaleDateString(undefined, { weekday: 'narrow' }) : d.getDate()}</text>` : '';
-  }).join('');
-  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Mood by day${p.kind === 'month' ? ', with 7-day average' : ''}">
-    ${grid}${labels}${ticks}
-    ${p.kind === 'month' && roll.length > 1 ? `<polyline points="${roll.join(' ')}" class="roll"/>` : ''}
-    ${pts.length > 1 ? `<polyline points="${pts.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ')}" class="line"/>` : ''}
-    ${pts.map(q => `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="3.2" class="dot ${moodClass(q[2])}"/>`).join('')}
-  </svg>`;
+  let grid;
+  if (p.kind === 'week') {
+    const days = [];
+    for (let k = p.start; k <= p.end; k = addDays(k, 1)) days.push(k);
+    grid = `<div class="mgrid week">${days.map(k => moodTile(I.parseKey(k).toLocaleDateString(undefined, { weekday: 'short' }), p.moodByDay[k], p.moodByDay[k] != null ? I.moodLabel(p.moodByDay[k]) : '', k)).join('')}</div>`;
+  } else if (p.kind === 'month') {
+    const lead = (I.parseKey(p.start).getDay() - weekStart() + 7) % 7;
+    const heads = [0, 1, 2, 3, 4, 5, 6].map(i => new Date(2024, 0, 7 + weekStart() + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
+    const cells = [];
+    for (let k = p.start; k <= p.end; k = addDays(k, 1)) cells.push(moodTile(String(I.parseKey(k).getDate()), p.moodByDay[k], '', k));
+    grid = `<div class="mgrid month">${heads.map(h => `<span class="mh">${h}</span>`).join('')}${'<span></span>'.repeat(lead)}${cells.join('')}</div>`;
+  } else {
+    grid = `<div class="mgrid year">${p.byMonth.map(m => moodTile(new Date(2000, m.month, 1).toLocaleDateString(undefined, { month: 'short' }), m.mood, m.days ? `${m.days} day${m.days === 1 ? '' : 's'}` : '', null)).join('')}</div>`;
+  }
+  const L = p.links || { lifts: [], weighs: [] };
+  const linkLine = (t, up) => `<li>${t.emoji} <b>${esc(t.name)}</b> <span class="muted small">mostly ${esc(I.moodLabel(t.mood).toLowerCase())} when it came up${t.sure ? '' : ', early hint'} (${t.entries} updates)</span></li>`;
+  const links = L.lifts.length || L.weighs.length ? `
+    ${L.lifts.length ? `<h3 class="sub">What lifts you</h3><ul class="links">${L.lifts.map(t => linkLine(t, true)).join('')}</ul>` : ''}
+    ${L.weighs.length ? `<h3 class="sub">What weighs on you</h3><ul class="links">${L.weighs.map(t => linkLine(t, false)).join('')}</ul>` : ''}
+    <p class="muted small">Compared with your usual mood this ${p.kind}. A pattern, not a cause.</p>` : '';
+  return `${head}${grid}${MOOD_LEGEND}
+    <p class="muted small">Each face is ${p.kind === 'year' ? 'a month' : 'a day'}, worked out from your words.${p.kind === 'year' ? '' : ' Tap one to open that day.'}</p>${links}`;
+}
+const lower1 = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+
+// Top 5 life themes: where your time and attention went, routine left out.
+function themesHTML(p) {
+  if (!p.themes || !p.themes.length) return '';
+  const max = p.themes[0].score;
+  return `<div class="card themes"><h2>Your top ${p.themes.length === 1 ? 'theme' : p.themes.length + ' themes'}</h2>
+    <p class="muted small">Where your time and attention went this ${p.kind}, from how often and how much you talked about it. Everyday routine like a bath, tea, meals or the commute is left out.</p>
+    <ol class="themelist">${p.themes.map(t => {
+      const facts = [`${t.days} day${t.days === 1 ? '' : 's'}`, `${t.mentions} update${t.mentions === 1 ? '' : 's'}`];
+      if (t.hours >= 1) facts.push(`about ${t.hours} h you mentioned`);
+      return `<li><b>${t.emoji} ${esc(t.name)}</b>
+        <span class="bt"><span class="bf" style="width:${Math.max(6, Math.round(100 * t.score / max))}%"></span></span>
+        <span class="small muted">${esc(facts.join(' · '))}</span>
+        ${t.examples.length ? `<span class="small ex">${t.examples.map(esc).join(' · ')}</span>` : ''}</li>`;
+    }).join('')}</ol></div>`;
+}
+
+// Recap videos for the period on screen, right at the top of Insights.
+function videosHTML(p) {
+  if (!p.days.length) return '';
+  const lastDay = p.days[p.days.length - 1].day;
+  const dayLabel = lastDay === todayKey() ? 'Today' : lastDay === addDays(todayKey(), -1) ? 'Yesterday' : I.parseKey(lastDay).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const name = p.kind === 'week' ? 'Week video' : p.kind === 'month' ? 'Month video' : 'Year video';
+  return `<div class="card videos">
+    <div class="row between"><h2>🎬 Your videos</h2><span class="source">Made on your phone</span></div>
+    <p class="muted small">Funny stick-figure recaps of what you said, with music. Save them to Photos.</p>
+    <div class="vbtns">
+      <button class="btn" data-act="periodVideo" data-kind="${p.kind}" data-start="${p.start}" data-end="${p.end}">▶ ${esc(name)}</button>
+      <button class="btn secondary" data-act="openReel" data-day="${lastDay}">▶ ${esc(dayLabel)}'s video</button>
+      ${p.kind === 'week' ? `<button class="btn secondary" data-act="openStory" data-day="${p.start}">📖 Week story</button>` : ''}
+    </div>
+    ${p.kind === 'year' ? '<p class="muted small">The year video shows the best day of each month. It gets better as the year fills up.</p>' : ''}
+  </div>`;
 }
 
 function tagBars(p) {
@@ -1225,16 +1268,16 @@ function renderInsights() {
       ${p.days.length ? `
         <div class="row between"><h3 class="sub">This ${insightsKind} in 3 lines</h3><span class="source">On-device</span></div>
         <div class="summary">${p.summary.map(l => `<p>${esc(l)}</p>`).join('')}</div>
-        <div class="row between">${insightsKind === 'week' ? `<button class="btn secondary" data-act="openStory" data-day="${p.start}">📖 Your week story</button>` : '<span></span>'}
+        <div class="row end">
           <button class="btn link" data-act="copyClaude" data-kind="${insightsKind}" data-day="${p.start}">Copy for Claude</button></div>`
       : `<p class="muted center empty">No entries in this ${insightsKind}${atEnd ? ' yet. Talk to Daily Voice a few times and come back.' : '.'}</p>`}
     </div>
     ${p.days.length ? `
-    <div class="card"><h2>Mood</h2>${moodChart(p)}
-      ${p.kind === 'month' ? '<p class="muted small">Dots are days; the soft line is the 7-day average.</p>' : ''}</div>
-    ${p.topItems.length ? `<div class="card"><h2>Top things</h2><ol class="top3">${p.topItems.map(t => `<li><b>${esc(t.text)}</b>${t.n > 1 ? ` <span class="muted small">${t.n} times</span>` : ''}</li>`).join('')}</ol></div>` : ''}
+    ${videosHTML(p)}
+    ${themesHTML(p)}
+    <div class="card"><h2>Your mood</h2>${moodView(p)}</div>
     ${loopsStatHTML(p)}
-    <div class="card"><h2>What you talked about</h2>${tagBars(p)}</div>
+    <div class="card"><h2>Topics you mentioned</h2><p class="muted small">How many updates touched each topic.</p>${tagBars(p)}</div>
     <div class="card"><h2>Habits</h2>${habitsHTML(p) || '<p class="muted small">Nothing regular yet.</p>'}</div>
     ${p.kind !== 'year' ? `<div class="card"><h2>When you journal</h2>${heatHTML(p)}</div>` : `
     <div class="card"><h2>Month by month</h2><ul class="habits">${p.byMonth.filter(m => m.days).map(m => `<li><b>${new Date(2000, m.month, 1).toLocaleDateString(undefined, { month: 'long' })}</b> ${m.days} days, mood ${esc(I.moodLabel(m.mood))}${m.top ? `, mostly ${esc(m.top.tag.toLowerCase())}` : ''}</li>`).join('')}</ul></div>`}
@@ -1575,6 +1618,10 @@ document.addEventListener('click', (ev) => {
     case 'openReel':
       openReel(b.dataset.day);
       break;
+    case 'periodVideo':
+      openReel(b.dataset.start, window.Reel.planPeriod(entries, b.dataset.start, b.dataset.end, I,
+        { kind: b.dataset.kind, pins: meta.pins || {}, edits: meta.dayEdits || {} }));
+      break;
     case 'reelPlay':
       reelPlay(false);
       break;
@@ -1700,12 +1747,13 @@ function openReel(day, weekPlan) {
   const box = document.createElement('div');
   box.className = 'reel-overlay';
   box.setAttribute('role', 'dialog');
-  box.setAttribute('aria-label', weekPlan ? 'Week video' : 'Day video');
+  const unit = weekPlan ? (weekPlan.kind || 'week') : 'day';
+  box.setAttribute('aria-label', unit.charAt(0).toUpperCase() + unit.slice(1) + ' video');
   box.innerHTML = `<div class="reel-box">
       <canvas id="reelCanvas" aria-label="Animated stick-figure video of your day"></canvas>
       <div class="reel-bar"><span id="reelFill"></span></div>
       <p class="small reel-status" id="reelStatus" role="status">${plan.beats.length
-        ? `${plan.beats.length} scene${plan.beats.length === 1 ? '' : 's'} from your ${weekPlan ? 'week' : preview ? 'day so far' : 'day'}, with sound. Tap Play.${preview ? ` The full day video is ready after ${cutoffLabel()}.` : ''}`
+        ? `${plan.beats.length} scene${plan.beats.length === 1 ? '' : 's'} from your ${weekPlan ? unit : preview ? 'day so far' : 'day'}, with sound. Tap Play.${preview ? ` The full day video is ready after ${cutoffLabel()}.` : ''}`
         : 'Nothing to animate yet. Say what you did today, like "took the kid to the bus stop".'}</p>
       <div class="row between">
         <button class="btn link" data-act="reelClose">Close</button>
@@ -1760,7 +1808,7 @@ function downloadFile(file) {
 async function reelShare() {
   if (!reel || !reel.file) return;
   try {
-    await navigator.share({ files: [reel.file], title: 'My day' });
+    await navigator.share({ files: [reel.file], title: reel.plan.week ? 'My ' + (reel.plan.kind || 'week') : 'My day' });
   } catch (err) {
     if (err && err.name === 'AbortError') return;
     downloadFile(reel.file);
@@ -1790,8 +1838,10 @@ function storySlides(p, st) {
     slides.push(`<div class="slide"><p class="eyebrow">Toughest day</p><h2>${MOOD_EMOJI[Math.round(p.worst.mood.avg)]} ${esc(fmt(p.worst.day))}</h2>
       <p>${esc(wd.summary)}</p><p class="muted small">You got through it.</p></div>`);
   }
-  if (p.topItems.length) slides.push(`<div class="slide"><p class="eyebrow">Top things</p><ol class="top3">${p.topItems.slice(0, 5).map(t => `<li><b>${esc(t.text)}</b>${t.n > 1 ? ` <span class="muted small">${t.n} times</span>` : ''}</li>`).join('')}</ol></div>`);
-  slides.push(`<div class="slide"><p class="eyebrow">Mood</p>${moodChart(p)}</div>`);
+  if (p.themes && p.themes.length) slides.push(`<div class="slide"><p class="eyebrow">Where your week went</p><ol class="top3">${p.themes.map(t => `<li><b>${t.emoji} ${esc(t.name)}</b> <span class="muted small">${t.days} day${t.days === 1 ? '' : 's'}</span></li>`).join('')}</ol></div>`);
+  const wk = [];
+  for (let k = p.start; k <= p.end; k = addDays(k, 1)) wk.push(moodTile(I.parseKey(k).toLocaleDateString(undefined, { weekday: 'short' }), p.moodByDay[k], p.moodByDay[k] != null ? I.moodLabel(p.moodByDay[k]) : '', null));
+  slides.push(`<div class="slide"><p class="eyebrow">Mood, day by day</p><div class="mgrid week">${wk.join('')}</div>${MOOD_LEGEND}</div>`);
   const habits = habitsHTML(p);
   if (habits) slides.push(`<div class="slide"><p class="eyebrow">Habits</p>${habits}</div>`);
   if (st.total) slides.push(`<div class="slide"><p class="eyebrow">Open loops</p><h2>${st.done} of ${st.total} closed</h2>

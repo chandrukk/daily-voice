@@ -1,8 +1,12 @@
 # Daily Voice backlog: insights, summaries and next improvements
 
-_Last updated 1 Dec 2026._
+_Last updated 7 Dec 2026._
 
 **Status:** Chandru picked R1 and R2, then the stick-figure day video (Epic G). All three are **built** in this PR. R3 (AI summaries) and R4 (deeper insights) are parked for later. On 1 Dec, after a day of real use, Chandru's fixes (Epic H) and Claude's top 3 next-level ideas (Epic I) were added, and Chandru said go for all six, on the phone with no AI. Both epics are **built** (see "How it was built" under each).
+
+**7 Dec 2026:** after a week of daily use, Chandru asked for a better Insights tab (a mood view that explains itself, and top 5 life themes instead of routine like "took a bath") and for the recap videos to be easy to find. That is **Epic J, built** in this PR. Two expert reviews of the market's best journaling and mood apps produced **Epic K**, a prioritized list of new ideas adapted to Daily Voice (all **pending**).
+
+**How to read status:** ✅ built · ⏳ pending (not started) · 🟡 partly built.
 
 ## 1. Where we are
 
@@ -167,36 +171,36 @@ As Chandru, I want a new Insights tab with Week, Month and Year switches, so tha
 - Works fully on-device; with AI on, the headline is written by Claude from the digests (2.2).
 
 **D2. Week and month summary (M)**
-- Week: "This week in 3 lines", the top 5 things done, best and toughest day (by mood), and days journaled out of 7.
+- Week: "This week in 3 lines", the top 5 things done (now top 5 themes, J2), best and toughest day (by mood), and days journaled out of 7.
 - Month: the same, plus the top 3 themes, and a comparison with last month ("more exercise, less late-night work").
 - Built from day digests, never from raw text over the whole period.
 
-**D3. Charts (M)**
-- Mood trend line (one point per day, with a 7-day rolling average).
+**D3. Charts (M)** ✅ built in R2; mood view replaced by J1 on 7 Dec
+- ~~Mood trend line (one point per day, with a 7-day rolling average).~~ Replaced by the mood faces in J1: it wasn't self-explanatory.
 - Time spent talking about each tag (stacked bars by week).
 - Time-of-day heatmap: when I journal, and what mood I'm in by hour and weekday.
 - Habit streaks per tag (for example "Exercise 4 of the last 7 days").
 - Charts readable in light and dark mode and at iPhone width, with no extra library over 50 KB.
 
-**D4. Notable patterns (M, data science)**
+**D4. Notable patterns (M, data science)** 🟡 partly built: J3 "What lifts you / what weighs on you". The days-with vs days-without version is K3.
 As Chandru, I want the app to point out patterns I might not notice, so that I learn something about myself.
 - Shows at most 3 call-outs per period, each backed by numbers, for example "Your mood is higher on days you mention Exercise (avg Good vs Okay, 12 days vs 9 days)".
 - Only shows a pattern when there are at least 5 days on each side of the comparison; otherwise stays quiet rather than guessing.
 - Correlation is worded as "tends to", never as cause.
 
-**D5. Year in review (L)**
+**D5. Year in review (L)** 🟡 partly built: year mood faces (J1) and the year video (J4). Full "Year Wrapped" is K1.
 - From the Year view: month-by-month mood, top themes per month, biggest streaks, most-mentioned people and places (opt-in), and a short story of the year (AI) or highlights list (on-device).
 - Shareable as an image or PDF via the share sheet.
 
 ### Epic E: Ask your journal
 
-**E1. Quick answers on-device (M)**
+**E1. Quick answers on-device (M)** ⏳ pending (see also K8)
 As Chandru, I want to ask things like "when did I last do laundry?" or "how many walks this month?", so that I don't have to scroll.
 - Typed or spoken question box on History.
 - Handles "when did I last X", "how many times X this week/month", and "show days with X" using search, tags and things done.
 - Answers with a sentence plus links to the matching entries.
 
-**E2. Open questions with Claude (M, needs Epic C)**
+**E2. Open questions with Claude (M, needs Epic C)** ⏳ pending, parked with Epic C
 - "What's been stressing me at work lately?" sends relevant day digests (not every entry) to Claude and shows an answer with dates cited.
 
 ### Epic G: Funny stick-figure day video (built)
@@ -297,23 +301,75 @@ How Epic I was built:
 - I2: open loops from the last 3 weeks show on Today with ✓ and ✕ (and Undo); "Looks done" appears when a later entry matches. Loops closed show in week and month views.
 - I3: the week story opens from a "📖 Your week story" button in the week view, and Today shows a "Your week story is ready" banner on the first two days of a new week. Tap or swipe through slides; the last one plays the week video.
 
+### Epic J: Insights that make sense, and videos you can find (built 7 Dec 2026)
+
+From Chandru's feedback after a week of daily entries: "the mood graph, I don't know what it means", "top things says took a bath... that's not a top thing", and "I was seeing the funny videos a few days back, now I don't know where to check them".
+
+**Where the videos were:** nothing was removed. Since 30 Nov the day video was a small "🎬 Day video" button at the *bottom* of the "Your day" card on Today, and the week video was the *last slide* of the week story. As more cards were added (wrap-up, open loops, On this day), the button slid far down the screen. J4 fixes that.
+
+**J1. Mood you can read at a glance (S)** ✅
+- Replaces the line chart. Week: 7 day tiles, each with a face and a word (Great, Good, Okay, Low, Rough). Month: a calendar of faces. Year: a face per month with the number of days.
+- One headline: "Mostly okay 😐 this week", plus best and toughest day with what happened that day.
+- A legend of the 5 faces, and "worked out from your words". Tap a day to open it. Empty days are dashed, never shown as bad.
+
+**J2. Top 5 life themes instead of "top things" (M)** ✅
+- Each part of what you say is matched to life themes: Caring for the kids, Planning events (renamed "Planning the kids' events" when most of them are about the kids), Work, Family and relationships, Health and fitness, Home and projects, Friends, Errands and money, Learning, Cooking, Fun and downtime.
+- Ranked by time and emphasis: how many days and updates, how much you said, hours you mentioned ("2 hours", "whole afternoon"), and words like "finally" or "big".
+- Everyday routine is left out: bath, shower, tea or coffee, meals, sleep, dishes, laundry, and anything you say almost every day. The commute counts a little towards Work, but is never shown.
+- Each theme shows days, updates, hours mentioned, and up to 3 examples in your own words. The 3-line summary now says "Most of your time went to work, caring for the kids and…". The week story uses the themes too.
+
+**J3. What lifts you and what weighs on you (S)** ✅
+- Themes whose updates came with a better or worse mood than your usual for that period. Says "early hint" when there are fewer than 5 updates, and "a pattern, not a cause".
+
+**J4. Recap videos, easy to find (M)** ✅
+- Insights now opens with a "🎬 Your videos" card: Week, Month or Year video for the period on screen, the latest day's video, and the week story.
+- New month video (up to 10 best days, about 50 s) and year video (best day of each month, about 60 s).
+- Today: a big "🎬 Watch your day video" button at the top of the day card. History: a "🎬 Video" link on every day.
+
+### Epic K: Ideas from the best apps on the market (pending, prioritized)
+
+Two expert reviews (7 Dec 2026) of Day One, Apple Journal, Stoic, Rosebud, Reflectly, Journey, Untold, AudioPen, Daylio, How We Feel, Bearable, Finch, Exist and Spotify Wrapped. Each idea is adapted to Daily Voice: on the phone, from your own words, no AI unless you opt in.
+
+| ID | Idea | Inspired by | How it works in Daily Voice | Size | Priority | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| K1 | **Year Wrapped** | Stoic Wrapped, Spotify Wrapped, Daylio Year in Pixels | Swipeable year story: days logged, year of mood faces, top 5 themes and how they shifted by month, happiest month, best moment, one quote per month, a fun "persona" (e.g. "The Juggler" when kids and work lead). Ends with the year video. Share as image. Timely in December. | M | P1 | ⏳ |
+| K2 | **One more question** after an entry | Day One "Go Deeper", Rosebud "Dig Deeper" | After saving, one optional follow-up picked by rules from what you said: low-mood work → "What made work heavy today?"; "need to…" → "What's the first small step?". Never repeats within 30 days. One tap to answer, one to skip. | S | P1 | ⏳ |
+| K3 | **Mood patterns, days with vs without** | Bearable Factor Effect, Exist, Reflectly | Upgrades J3 once there is enough data: compare mood on days with a theme vs days without, only after 3+ days on each side; tap to see the days behind it. | S | P1 | ⏳ |
+| K4 | **"How did it go?" callbacks** | Apple Journal suggestions, Rosebud memory | Spot future plans ("dentist on Friday", "interview tomorrow"); on that day the wrap-up asks "You mentioned the dentist. How did it go?" | M | P1 | ⏳ |
+| K5 | **Data safety first** | Lost-data complaints about Journey, Stoic, Daylio | Show "Last backup N days ago" on Today, one-tap backup to Files, monthly reminder. Pairs with F2 (IndexedDB) and F8. | S | P1 | ⏳ |
+| K6 | **Forgiving streak** | Apple Journal flexible streaks; Finch and Day One complaints | Count "days logged this month" instead of a strict streak; allow one rest day a week; "Welcome back" after a gap, never guilt. | S | P2 | ⏳ |
+| K7 | **People view** | Untold, Day One | Learn names you mention (you confirm them). Each person gets a page: how often, mood when they come up, last mention, On this day. Great for "time with the kids". | M | P2 | ⏳ |
+| K8 | **Ask your journal (offline)** | Untold "Ask your entries", Voicenotes | Merges with E1: "when did I last…", "how often…", "what did I do in March", answered from the phone with dates and snippets. | M | P2 | ⏳ |
+| K9 | **App lock and privacy blur** | Diarium, Stoic, Day One | Face ID style lock (passkey) and blur when the app goes to the background. Same as F10. | M | P2 | ⏳ |
+| K10 | **Theme threads** | AudioPen Super Summaries, Day One multi-entry summary | Tap a theme (e.g. "Planning the kids' events") to see its story over time: first mention, things done, what's still open. | M | P2 | ⏳ |
+| K11 | **Morning intention** | Rosebud, Stoic morning and evening | Optional "Today I want to…" in the morning; the 9 PM wrap-up asks if it happened; if not, it becomes an open loop. | S | P2 | ⏳ |
+| K12 | **Best day of the week and steadiness** | Exist, Daylio | 7 small bars of mood by weekday plus one line: "Your best days are usually Saturdays". | S | P3 | ⏳ |
+| K13 | **Lift ideas on rough days** | Bearable, How We Feel | On a Low or Rough evening, one line from your own data: "On past low days, a walk or time with family came before a better next day." | M | P3 | ⏳ |
+| K14 | **Sleep words as a factor** | Apple Health State of Mind | Spot "slept badly", "8 hours" and use sleep in the mood patterns (a web app can't read Apple Health). | M | P3 | ⏳ |
+| K15 | **Opt-in Claude with your own key** | Day One Daily Chat | Same as Epic C: off by default, shows exactly what text is sent, used only for week or year write-ups. | M | P3 | ⏳ parked |
+
+What successful apps avoid, and so will we:
+1. **Nagging and streak guilt.** At most one reminder a day, at a time you choose, never after you've already logged.
+2. **Charts with no answer.** Every chart leads with a plain sentence; show the evidence ("based on 6 updates") and never claim a cause.
+3. **Repeating prompts and feature overload.** Questions come from your own words and don't repeat; the mic stays one tap from opening the app.
+
 ### Epic F: Fresh-eyes improvements to the current app
 
 From a review of v1 (code, QA report and iPhone behaviour):
 
-| ID | Improvement | Why | Size |
-| --- | --- | --- | --- |
-| F1 | Ask Safari to keep data persistent (`navigator.storage.persist()`), and show the storage status in Settings | Safari can clear website data for sites not used for a while; this lowers that risk | S |
-| F2 | Move storage from localStorage to IndexedDB, with an automatic one-time migration | Room for years of entries plus saved digests; localStorage is about 5 MB | M |
-| F3 | Undo after delete (toast with Undo for 5 seconds) | Delete is permanent today; one wrong tap loses an entry | S |
-| F4 | Quick capture link: `?new=1` opens straight to the text box, and a README guide for an iPhone Shortcut / Back Tap / Action button to launch it | Fewer taps between the thought and the save | S |
-| F5 | Guided prompts under the mic that rotate ("What did you get done?", "How's your energy?", "Anything on your mind?") | Better input means better summaries and patterns | S |
-| F6 | History filters: by tag, mood and date range | Search is text only today | M |
-| F7 | Richer CSV: add tags, mood score, mood label, things done; plus a starter Jupyter notebook in `analysis/` | You like to analyze in Python; this makes it a 5-minute job | S |
-| F8 | Backup reminder upgrade: show "Last backup: 3 days ago" quietly in Settings and on the Day card, not only once it's overdue | The 7-day banner works, but you can't see how safe you are until it fires | S |
-| F9 | "Said yesterday" handling: if I say "yesterday I…", offer to file it under yesterday | Entries often describe earlier events | S |
-| F10 | Optional app lock with Face ID (passkey-based local lock) | Journal is private and the phone may be shared | M |
-| F11 | Automated test suite in the repo (the QA thread's Playwright scripts with the fake speech engine) run on each PR by GitHub Actions | The insight logic is easy to break silently; tests make every change safer | M |
+| ID | Improvement | Why | Size | Status |
+| --- | --- | --- | --- | --- |
+| F1 | Ask Safari to keep data persistent (`navigator.storage.persist()`), and show the storage status in Settings | Safari can clear website data for sites not used for a while; this lowers that risk | S | ✅ |
+| F2 | Move storage from localStorage to IndexedDB, with an automatic one-time migration | Room for years of entries plus saved digests; localStorage is about 5 MB | M | ⏳ |
+| F3 | Undo after delete (toast with Undo for 5 seconds) | Delete is permanent today; one wrong tap loses an entry | S | ✅ |
+| F4 | Quick capture link: `?new=1` opens straight to the text box, and a README guide for an iPhone Shortcut / Back Tap / Action button to launch it | Fewer taps between the thought and the save | S | ⏳ |
+| F5 | Guided prompts under the mic that rotate ("What did you get done?", "How's your energy?", "Anything on your mind?") | Better input means better summaries and patterns | S | ⏳ (see K2) |
+| F6 | History filters: by tag, mood and date range | Search is text only today | M | ✅ |
+| F7 | Richer CSV: add tags, mood score, mood label, things done; plus a starter Jupyter notebook in `analysis/` | You like to analyze in Python; this makes it a 5-minute job | S | ✅ |
+| F8 | Backup reminder upgrade: show "Last backup: 3 days ago" quietly in Settings and on the Day card, not only once it's overdue | The 7-day banner works, but you can't see how safe you are until it fires | S | ⏳ |
+| F9 | "Said yesterday" handling: if I say "yesterday I…", offer to file it under yesterday | Entries often describe earlier events | S | ✅ (PR #7) |
+| F10 | Optional app lock with Face ID (passkey-based local lock) | Journal is private and the phone may be shared | M | ⏳ (see K9) |
+| F11 | Automated test suite in the repo (the QA thread's Playwright scripts with the fake speech engine) run on each PR by GitHub Actions | The insight logic is easy to break silently; tests make every change safer | M | ✅ |
 
 ## 4. Recommended build order
 
@@ -324,8 +380,10 @@ From a review of v1 (code, QA report and iPhone behaviour):
 | **R2.5 Day video** ✅ built | G1, G2, G3 | Chandru's pick right after R2 | Done |
 | **R2.6 Day-one fixes** (built) | H1, H2, H3 | From Chandru's first full day; small and high value | About 1 day |
 | **R2.7 Daily habit** (built) | I1, I2, I3 | Gives a reason to open the app every morning and evening | About 1 to 1.5 weeks |
+| **R2.8 Insights that make sense** ✅ built | J1, J2, J3, J4 | Chandru's feedback after a week of daily use | About 1 day |
+| **R2.9 Next up (proposed)** ⏳ | K1 Year Wrapped, K2 One more question, K3 mood patterns, K4 callbacks, K5 data safety | December timing for the year recap; the rest are small and make every day's entry richer | About 1 to 1.5 weeks |
 | **R3. AI summaries (opt-in)** | C0, C1, C2, C3, then AI headlines for D1/D2 | Upgrades the words once the structure works; you decide on the privacy trade-off | 1 week |
-| **R4. Deeper insights** | D4, D5, E1, E2, F2, F4, F5, F8, F9, F10, B5 | Patterns need months of data to be meaningful; storage move before the year view | 2 to 3 weeks |
+| **R4. Deeper insights** | E1/K8, E2, F2, F4, F8, F10/K9, B5, K6, K7, K10 to K14 | Patterns need months of data to be meaningful; storage move before the year view | 2 to 3 weeks |
 
 Quick wins that can go into any release: F3 (undo delete), F4 (quick capture), F5 (guided prompts).
 

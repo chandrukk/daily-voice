@@ -78,3 +78,15 @@ test('day video shows your edited top 3 wording', () => {
   const p2 = Reel.plan(list, day, I, { edit: { top3: ['Built a treehouse'] } });
   assert.ok(p2.beats.some(b => b.item === 'Built a treehouse' && b.top));
 });
+
+test('month and year videos pick the best days', () => {
+  const R = require('../reel.js');
+  const all = [];
+  for (let d = 1; d <= 25; d++) all.push({ id: 'm' + d, ts: new Date(2026, 10, d, 10).toISOString(), text: 'Went for a walk and cleaned the garage' });
+  const m = R.planPeriod(all, '2026-11-01', '2026-11-30', I, { kind: 'month' });
+  assert.equal(m.beats.length, 10);
+  assert.equal(m.kind, 'month');
+  const y = R.planPeriod(all, '2026-01-01', '2026-12-31', I, { kind: 'year' });
+  assert.equal(y.beats.length, 1);
+  assert.equal(y.title, '2026');
+});
