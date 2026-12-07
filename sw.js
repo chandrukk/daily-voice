@@ -1,6 +1,7 @@
 // Offline support: serve the app shell from cache, refresh it in the background.
-const CACHE = 'daily-voice-v11';
-const SHELL = ['./', 'index.html', 'styles.css', 'insights.js', 'reel.js', 'app.js', 'manifest.webmanifest',
+importScripts('version.js'); // sets self.DV_VERSION
+const CACHE = 'daily-voice-' + self.DV_VERSION;
+const SHELL = ['./', 'index.html', 'version.js', 'styles.css', 'insights.js', 'reel.js', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -15,7 +16,9 @@ self.addEventListener('activate', (e) => {
 
 // Network first so updates show up right away; fall back to cache when offline.
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.endsWith('/version.js') && url.search) return; // update checks always go to the server
   e.respondWith(
     // no-cache: always check with the server (a quick "not modified" when nothing changed), so the
     // phone never mixes a new page with day-old scripts from the browser's own cache.

@@ -377,6 +377,7 @@ From a review of v1 (code, QA report and iPhone behaviour):
 | F9 | "Said yesterday" handling: if I say "yesterday I…", offer to file it under yesterday | Entries often describe earlier events | S | ✅ (PR #7) |
 | F10 | Optional app lock with Face ID (passkey-based local lock) | Journal is private and the phone may be shared | M | ⏳ (see K9) |
 | F11 | Automated test suite in the repo (the QA thread's Playwright scripts with the fake speech engine) run on each PR by GitHub Actions | The insight logic is easy to break silently; tests make every change safer | M | ✅ |
+| F12 | Self-updating app: version number in Settings, a check each time the app opens, auto-refresh when idle, otherwise a "New version ready · Update now" bar | On iPhone a home-screen app is resumed, not restarted, so Chandru kept seeing an old version after PR 9 and PR 10 (7 Dec) | S | ✅ |
 
 ## 4. Recommended build order
 
