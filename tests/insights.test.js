@@ -278,3 +278,27 @@ test('your own summary and top 3 replace the generated ones', () => {
   assert.equal(d2.summary, 'Soccer with the younger kid and the report done.');
   assert.deepEqual(I.cleanEdit({ summary: '  ', top3: ['', 5] }), {});
 });
+
+test('life themes: routine is left out, kids and work lead', () => {
+  const all = [];
+  for (let d = 1; d <= 6; d++) {
+    all.push(entry('Took a bath and made myself tea. Did the dishwasher.', new Date(2026, 11, d, 7).toISOString()));
+    all.push(entry('Drove to work, went to office.', new Date(2026, 11, d, 9).toISOString()));
+    all.push(entry('Long meeting with the client about the project, spent 2 hours on the report', new Date(2026, 11, d, 14).toISOString()));
+    all.push(entry(d % 3 ? 'Picked up the kids from school and helped my son with homework for an hour'
+      : 'Planned the kids birthday party, ordered decorations and sent invitations', new Date(2026, 11, d, 18).toISOString()));
+  }
+  const p = I.periodDigest(all, 'week', '2026-12-03');
+  const names = p.themes.map(t => t.name);
+  assert.deepEqual(names.slice(0, 2).sort(), ['Caring for the kids', 'Work']);
+  assert.ok(names.includes("Planning the kids' events"));
+  const text = JSON.stringify(p.themes).toLowerCase();
+  assert.ok(!/bath|tea|dishwasher|drove to work/.test(text));
+  assert.match(p.summary[2], /Most of your time went to/);
+});
+
+test('hours mentioned are picked up', () => {
+  assert.equal(I.hoursIn('spent 2 hours on the deck'), 2);
+  assert.equal(I.hoursIn('half an hour walk'), 0.5);
+  assert.equal(I.hoursIn('the whole afternoon at the recital'), 3);
+});

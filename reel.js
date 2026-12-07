@@ -443,7 +443,7 @@
     ql.forEach((l, i) => text(c, l, W / 2, 80 + i * 42, 34, { weight: 800 }));
     // what you said at the bottom
     rrect(c, 24, H - 210, W - 48, 160, 22, INK, false);
-    const when = plan && plan.week ? new Date(beat.ts).toLocaleDateString(undefined, { weekday: 'long' }) + ', ' + fmtTime(beat.ts) : fmtTime(beat.ts);
+    const when = plan && plan.week ? new Date(beat.ts).toLocaleDateString(undefined, plan.kind === 'month' || plan.kind === 'year' ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'long' }) + ', ' + fmtTime(beat.ts) : fmtTime(beat.ts);
     text(c, when, 52, H - 175, 24, { align: 'left', color: '#b7afff' });
     wrap(c, beat.item, W - 100, 32, 700).slice(0, 2).forEach((l, i) => text(c, l, 52, H - 128 + i * 40, 32, { align: 'left', color: '#fff', weight: 700 }));
     c.globalAlpha = 1;
@@ -456,7 +456,7 @@
       c.fillStyle = '#5b4fc7'; c.fillRect(0, 0, W, H);
       const d = new Date(plan.day + 'T12:00:00');
       const zoom = 1 + Math.max(0, 0.3 - p) * 2;
-      c.save(); c.translate(W / 2, 260); c.scale(zoom, zoom); text(c, plan.week ? 'THIS WEEK' : 'TODAY', 0, 0, plan.week ? 84 : 110, { color: '#fff' }); c.restore();
+      c.save(); c.translate(W / 2, 260); c.scale(zoom, zoom); const ttl = plan.title || (plan.week ? 'THIS WEEK' : 'TODAY'); text(c, ttl, 0, 0, plan.week ? (ttl.length > 9 ? 64 : 84) : 110, { color: '#fff' }); c.restore();
       text(c, plan.subtitle || d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }), W / 2, 360, 34, { color: '#ffe680' });
       figure(c, W / 2, 780, 260, { ra: -2.6 + Math.sin(time * 10) * 0.4, face: 'smile', color: '#fff' });
       text(c, 'starring: you', W / 2, 860, 36, { color: '#fff' });
@@ -477,12 +477,13 @@
       text(c, 'Final score', W / 2, 200, 56, { color: '#fff' });
       const shown = Math.min(plan.stars, Math.floor(t * 4));
       text(c, '★'.repeat(shown) + '☆'.repeat(5 - shown), W / 2, 300, 70, { color: '#ffd23f' });
-      const verdict = ['Survived. That counts.', 'A solid "meh". Respect.', 'Pretty decent day!', 'Great day. Frame it.', 'Legendary. Do it again.'][plan.stars - 1];
+      const unit = plan.kind === 'year' ? 'year' : plan.kind === 'month' ? 'month' : plan.week ? 'week' : 'day';
+      const verdict = ['Survived. That counts.', 'A solid "meh". Respect.', `Pretty decent ${unit}!`, `Great ${unit}. Frame it.`, 'Legendary. Do it again.'][plan.stars - 1];
       text(c, verdict, W / 2, 390, 36, { color: '#fff' });
       text(c, `${plan.beats.length} scene${plan.beats.length === 1 ? '' : 's'} · ${plan.entries} update${plan.entries === 1 ? '' : 's'}`, W / 2, 440, 26, { color: '#b7afff', weight: 600 });
       const bow = Math.min(1, t * 1.5);
       figure(c, W / 2, 800, 260, { lean: Math.sin(bow * Math.PI) * 0.8, la: 0.6, ra: -0.6, face: 'smile', color: '#fff' });
-      if (t > 1.2) text(c, 'Same time tomorrow?', W / 2, 880, 34, { color: '#ffe680' });
+      if (t > 1.2) text(c, plan.week ? 'Here\'s to the next one!' : 'Same time tomorrow?', W / 2, 880, 34, { color: '#ffe680' });
       text(c, 'Daily Voice', W / 2, 930, 22, { color: '#77748f', weight: 600 });
     }
     c.restore();
@@ -625,27 +626,46 @@
     return { play, stop, drawAt: (time) => drawFrame(c, plan, time) };
   }
 
-  // A week in about 45 seconds: the best scene from each day.
-  function planWeek(allEntries, startKey, endKey, I, opts) {
+  // A week, month or year as one video: the best scene from each day.
+  // Week: every day, about 45 s. Month: up to 10 days, about 50 s. Year: the best day of each month, about 60 s.
+  function planPeriod(allEntries, startKey, endKey, I, opts) {
     opts = opts || {};
-    const beats = [];
+    const kind = opts.kind || 'week';
+    let picks = [];
     let moodSum = 0, moodDays = 0, entriesN = 0;
     for (let k = startKey; k <= endKey; k = I.addDays(k, 1)) {
       const p = plan(allEntries, k, I, { pins: (opts.pins || {})[k], edit: (opts.edits || {})[k] });
       if (!p.entries) continue;
       entriesN += p.entries; moodSum += p.avg; moodDays++;
       const best = p.beats.find(b => b.top) || p.beats[0];
-      if (best) beats.push(best);
+      if (best) picks.push({ beat: best, day: k, weight: p.entries + Math.abs(p.avg) * 2 + (p.avg > 0 ? 1 : 0) });
     }
-    const WEEK = 45;
-    const per = beats.length ? Math.min(6, (WEEK - TITLE - END) / beats.length) : 0;
+    const cap = kind === 'year' ? 12 : kind === 'month' ? 10 : 7;
+    if (kind === 'year') {
+      const byMonth = new Map();
+      picks.forEach(x => { const m = x.day.slice(0, 7); const b = byMonth.get(m); if (!b || x.weight > b.weight) byMonth.set(m, x); });
+      picks = [...byMonth.values()];
+    }
+    if (picks.length > cap) {
+      const keep = new Set(picks.slice().sort((a, b) => b.weight - a.weight).slice(0, cap));
+      picks = picks.filter(x => keep.has(x));
+    }
+    const beats = picks.map(x => x.beat);
+    const LEN = kind === 'year' ? 60 : kind === 'month' ? 50 : 45;
+    const per = beats.length ? Math.min(6, (LEN - TITLE - END) / beats.length) : 0;
     const avg = moodDays ? moodSum / moodDays : 0;
+    const d0 = new Date(startKey + 'T12:00:00');
     const f = (k) => new Date(k + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    return { day: startKey, week: true, subtitle: `${f(startKey)} to ${f(endKey)}`, beats, per,
+    const title = kind === 'year' ? String(d0.getFullYear()) : kind === 'month' ? d0.toLocaleDateString(undefined, { month: 'long' }).toUpperCase() : 'THIS WEEK';
+    const subtitle = kind === 'year' ? `${moodDays} days in your words` : kind === 'month' ? `${d0.getFullYear()}, ${moodDays} days` : `${f(startKey)} to ${f(endKey)}`;
+    return { day: startKey, week: true, kind, title, subtitle, beats, per,
       duration: TITLE + beats.length * per + END, avg, stars: Math.max(1, Math.min(5, Math.round(avg + 3))), entries: entriesN };
   }
+  function planWeek(allEntries, startKey, endKey, I, opts) {
+    return planPeriod(allEntries, startKey, endKey, I, Object.assign({}, opts, { kind: 'week' }));
+  }
 
-  const api = { planWeek, plan, player, drawFrame, LIB, W, H, canRecord: () => !!pickMime() && !!HTMLCanvasElement.prototype.captureStream };
+  const api = { planPeriod, planWeek, plan, player, drawFrame, LIB, W, H, canRecord: () => !!pickMime() && !!HTMLCanvasElement.prototype.captureStream };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Reel = api;
 })(typeof window !== 'undefined' ? window : this);

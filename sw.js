@@ -1,5 +1,5 @@
 // Offline support: serve the app shell from cache, refresh it in the background.
-const CACHE = 'daily-voice-v9';
+const CACHE = 'daily-voice-v10';
 const SHELL = ['./', 'index.html', 'styles.css', 'insights.js', 'reel.js', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 

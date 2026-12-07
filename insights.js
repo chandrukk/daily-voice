@@ -493,6 +493,115 @@
     return out;
   }
 
+  // ---------- Life themes (top 5 for a week, month or year) ----------
+  // Each "bit" of what you said (a clause) is matched to life themes. Everyday routine (bath, tea, meals,
+  // sleep, commute, dishes) is left out, so the themes show where your time and attention really went.
+  const THEMES = [
+    { id: 'kids', name: 'Caring for the kids', emoji: '🧒', re: /\b(kids?|kiddos?|son|sons|daughters?|children|child|toddler|baby|babies|school|bus stop|school bus|homework|daycare|preschool|playdate|bedtime|diapers?|teacher|tuition|pick(ed)?[ -]?up (the )?(kids?|son|daughter)|drop(ped)?[ -]?off|younger one|older one|little one)\b/i },
+    { id: 'events', name: 'Planning events and outings', emoji: '🎉', re: /\b(events?|party|parties|birthday|celebrat\w*|recital|tournament|concert|festival|trip|vacation|holiday|wedding|invit(e|es|ed|ation|ations)|rsvp|tickets for|decorat\w*|gifts?|anniversary|outing|playdate|sleepover|halloween|thanksgiving|christmas|diwali|potluck|program|annual day|game day|match)\b/i },
+    { id: 'work', name: 'Work', emoji: '💼', re: /\b(work(ed|ing)?|job|office|meetings?|boss|manager|clients?|projects?|deadlines?|e-?mails?|reports?|presentations?|team|colleagues?|co-?workers?|stand-?up|deploy\w*|cod(e|ed|ing)|interview\w*|slack|jira|sprint|deck|spreadsheets?|stakeholders?|release\w*|customers?|shift|tickets? (in|on) jira|demo|review(ed)? (the )?(doc|pr|code))\b/i },
+    { id: 'family', name: 'Family and relationships', emoji: '❤️', re: /\b(wife|husband|spouse|partner|mom|mum|dad|mother|father|parents?|in-?laws?|brother|sister|grand\w*|family|relatives?|cousins?|aunt|uncle|date night)\b/i },
+    { id: 'health', name: 'Health and fitness', emoji: '💪', re: /\b(walk(ed|ing)?|run|ran|running|jog\w*|gym|work ?out|workouts?|yoga|swim\w*|swam|bik(e|ed|ing)|cycl\w*|hik\w*|steps|exercis\w*|stretch\w*|weights|pilates|tennis|pickleball|cricket|soccer|football|basketball|badminton|treadmill|push-?ups|doctor|dentist|clinic|hospital|therapy|therapist|medicine|meds|sick|fever|headache|checkup|check-up|physio\w*)\b/i },
+    { id: 'home', name: 'Home and projects', emoji: '🏠', re: /\b(clean(ed|ing)?|vacuum\w*|tid(y|ied|ying)|mopp?\w*|declutter\w*|organi[sz](e|ed|ing) the|garden\w*|yard|mow\w*|repair\w*|fix(ed|ing)? the|plumber|electrician|contractor|paint(ed|ing)? the|garage|furniture|assembl\w*|install(ed|ing)?|renovat\w*|bathroom|kitchen)\b/i },
+    { id: 'social', name: 'Friends and social', emoji: '🧑‍🤝‍🧑', re: /\b(friends?|met up|meet ?up|hang(ing)? out|hung out|neighbou?rs?|guests?|visitors?|catch(ing)? up|caught up|game night|get-?together|potluck)\b/i },
+    { id: 'errands', name: 'Errands and money', emoji: '🛒', re: /\b(groceries|grocery|store|shopping|shop(ped)?|bank|post office|pharmacy|car wash|bought|buy(ing)?|appointments?|bills?|paid|pay(ing)?|dmv|returned|costco|target|amazon|packages?|oil change|haircut|tax(es)?|insurance|budget|finances?)\b/i },
+    { id: 'learning', name: 'Learning and growth', emoji: '📚', re: /\b(read(ing)?|books?|courses?|learn\w*|stud(y|ied|ying)|class(es)?|podcasts?|tutorials?|practi[cs]\w*|lectures?|certification\w*|lessons?|articles?|journal(ed|ing)?|meditat\w*)\b/i },
+    { id: 'cooking', name: 'Cooking and food', emoji: '🍳', re: /\b(cook(ed|ing)?|bak(e|ed|ing)|recipes?|meal prep|made (the )?(dinner|lunch|breakfast|biryani|curry|pasta|pizza|cake|food)|restaurant|dinner out|ate out|takeout)\b/i },
+    { id: 'fun', name: 'Fun and downtime', emoji: '🎈', re: /\b(movies?|netflix|tv|shows?|video games?|gaming|hobby|hobbies|music|guitar|piano|drawing|park|beach|relax(ed|ing)?|chill(ed|ing)?|day off|lazy)\b/i }
+  ];
+  // Everyday routine: never a "top thing" on its own.
+  const ROUTINE = /\b(bath(ed)?|shower(ed)?|brush(ed)? (my )?teeth|woke up|wake up|got up|get up|got ready|get ready|went to (bed|sleep)|go to (bed|sleep)|slept|sleep|nap(ped)?|made (myself |me |some |a |the )?(cup of )?(tea|coffee|chai)|(tea|coffee|chai)\b|(had|have|having|ate|eat|eating|grabbed) (my |some |a |the |quick )?(breakfast|lunch|dinner|snack|meal)|\bate\b|dishwasher|dishes|laundry|(took|take) out the (trash|garbage|recycling)|made (the )?bed|got dressed|showered)\b/i;
+  // Getting to work counts a little towards Work, but is never shown as a highlight.
+  const COMMUTE = /\b((drove|drive|driving|went|go|going|got|came|reached|left|headed|commut\w*) (in )?(to |for |from )?(the )?(work|office)|commut\w*|went to (the )?office|reached (the )?office|parked)\b/i;
+  const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, couple: 2, few: 3, half: 0.5 };
+  // Rough hours you mentioned: "2 hours", "half an hour", "all day", "whole morning".
+  function hoursIn(text) {
+    let t = String(text || '').toLowerCase();
+    let h = 0, m;
+    if (/half an? hour/.test(t)) { h += 0.5; t = t.replace(/half an? hour/g, ' '); }
+    const re = /\b(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|couple of|few)\s*(hours?|hrs?|minutes?|mins?)\b/g;
+    while ((m = re.exec(t)) !== null) {
+      const n = parseFloat(m[1]) || NUM[m[1].split(' ')[0]] || 1;
+      h += /^h/.test(m[2]) ? n : n / 60;
+    }
+    if (/\b(all|whole|entire) day\b/.test(t)) h += 6;
+    else if (/\b(all|whole|entire) (morning|afternoon|evening|night)\b/.test(t)) h += 3;
+    return Math.min(h, 12);
+  }
+  const KID_RE = THEMES[0].re;
+
+  // Rank life themes by time and emphasis. Returns up to `max` themes, each with examples you said.
+  function lifeThemes(list, max) {
+    max = max || 5;
+    const stats = new Map();
+    const dayCount = new Set(list.map(dayOf)).size;
+    // Things you say almost every day are routine for you, even if they aren't on the list.
+    const itemDays = new Map();
+    list.forEach(e => analyze(e).items.forEach(i => {
+      const k = itemKey(i); const s = itemDays.get(k) || new Set(); s.add(dayOf(e)); itemDays.set(k, s);
+    }));
+    const habitual = (k) => dayCount >= 4 && (itemDays.get(k) || new Set()).size / dayCount >= 0.6;
+    let moodSum = 0;
+    list.forEach(e => {
+      const a = analyze(e);
+      moodSum += a.mood;
+      const seenHere = new Set();
+      clauses(e.text).forEach(c => {
+        const commute = COMMUTE.test(c);
+        if (!commute && ROUTINE.test(c)) return;
+        const ws = (c.match(/\S+/g) || []).length;
+        if (ws < 2) return;
+        const hrs = hoursIn(c);
+        let score = commute ? 0.25 : 1 + Math.min(ws, 24) / 8 + hrs * 1.5 + (IMPORTANT.test(c) ? 1 : 0) + Math.abs(moodRaw(c)) * 0.3;
+        const ids = commute ? ['work'] : THEMES.filter(t => t.re.test(c)).map(t => t.id);
+        ids.forEach(id => {
+          const s = stats.get(id) || { id, score: 0, hours: 0, mentions: 0, days: new Set(), entries: new Map(), examples: [], kidsEvents: 0, events: 0 };
+          s.score += score / Math.max(1, ids.length * 0.75);
+          s.hours += commute ? 0 : hrs;
+          s.days.add(dayOf(e));
+          s.entries.set(e.id, a.mood);
+          if (!seenHere.has(id)) { s.mentions++; seenHere.add(id); }
+          if (id === 'events') { s.events++; if (KID_RE.test(c) || KID_RE.test(e.text)) s.kidsEvents++; }
+          if (!commute) {
+            const done = thingsDone(c)[0];
+            let ex = done || capFirst(trimTail(c.split(/\s+/).slice(0, 9)));
+            const k = itemKey(ex);
+            if (k && !ROUTINE.test(ex)) s.examples.push({ text: ex, k, score: habitual(k) ? score / 4 : score });
+          }
+          stats.set(id, s);
+        });
+      });
+    });
+    const overall = list.length ? moodSum / list.length : 0;
+    const shownAbove = new Set(); // one example shows under one theme only
+    return [...stats.values()].filter(s => s.score >= 1).sort((a, b) => b.score - a.score).slice(0, max).map(s => {
+      const theme = THEMES.find(t => t.id === s.id);
+      const seen = new Set();
+      const ranked = s.examples.sort((a, b) => b.score - a.score).filter(x => {
+        if (isDup(x.k, seen)) return false; seen.add(x.k); return true;
+      });
+      const fresh = ranked.filter(x => !shownAbove.has(x.k));
+      const examples = (fresh.length ? fresh : ranked.slice(0, 1)).slice(0, 3).map(x => { shownAbove.add(x.k); return x.text; });
+      const moods = [...s.entries.values()];
+      const mood = moods.reduce((t, v) => t + v, 0) / moods.length;
+      const name = s.id === 'events' && s.events && s.kidsEvents / s.events >= 0.5 ? "Planning the kids' events" : theme.name;
+      return { id: s.id, name, emoji: theme.emoji, score: s.score, days: s.days.size, mentions: s.mentions,
+        hours: Math.round(s.hours * 2) / 2, examples, mood, moodDiff: mood - overall, entries: moods.length };
+    });
+  }
+
+  // Themes whose updates tend to come with a better or worse mood than usual.
+  function moodLinks(list) {
+    if (list.length < 4) return { lifts: [], weighs: [] };
+    const all = lifeThemes(list, THEMES.length).filter(t => t.entries >= 2 && t.entries < list.length);
+    const sure = (t) => t.entries >= 5 && t.days >= 3;
+    const out = (arr) => arr.map(t => ({ id: t.id, name: t.name, emoji: t.emoji, mood: t.mood, diff: t.moodDiff, entries: t.entries, sure: sure(t) }));
+    return {
+      lifts: out(all.filter(t => t.moodDiff >= 0.35).sort((a, b) => b.moodDiff - a.moodDiff).slice(0, 3)),
+      weighs: out(all.filter(t => t.moodDiff <= -0.35).sort((a, b) => a.moodDiff - b.moodDiff).slice(0, 3))
+    };
+  }
+
   const SLOTS = [
     { name: 'Night', from: 0, to: 6 }, { name: 'Early', from: 6, to: 9 }, { name: 'Morn', from: 9, to: 12 },
     { name: 'Aftn', from: 12, to: 17 }, { name: 'Eve', from: 17, to: 21 }, { name: 'Late', from: 21, to: 24 }
@@ -535,6 +644,8 @@
       });
     });
     const topItems = [...itemCounts.values()].sort((a, b) => (b.n + b.top) - (a.n + a.top)).slice(0, 5);
+    const themes = lifeThemes(inRange, 5);
+    const links = moodLinks(inRange);
 
     // Days with each tag (habit view).
     const tagDays = {};
@@ -588,7 +699,7 @@
     const lines = [];
     if (days.length) {
       const theme = tags.filter(t => !['Other', 'Feelings'].includes(t.tag)).slice(0, 3).map(t => t.tag.toLowerCase());
-      lines.push(`You journaled ${days.length} of ${totalDays} days this ${name}${theme.length ? `, mostly about ${listJoin(theme)}` : ''}.`);
+      lines.push(`You journaled ${days.length} of ${totalDays} days this ${name}${theme.length && !themes.length ? `, mostly about ${listJoin(theme)}` : ''}.`);
       if (moodAvg != null) {
         let m = `Overall mood was ${lower(moodLabel(moodAvg))}`;
         if (compare && compare.moodDiff != null && Math.abs(compare.moodDiff) >= 0.3) m += compare.moodDiff > 0 ? `, better than last ${name}` : `, lower than last ${name}`;
@@ -600,12 +711,14 @@
       }
       if (compare && compare.changes.length) {
         lines.push('Compared with last ' + name + ': ' + listJoin(compare.changes.map(c => `${c.diff > 0 ? 'more' : 'less'} ${c.tag.toLowerCase()}`)) + '.');
+      } else if (themes.length) {
+        lines.push(`Most of your time went to ${listJoin(themes.slice(0, 3).map(t => lower(t.name)))}.`);
       } else if (topItems.length) {
         lines.push(`Main things: ${listJoin(topItems.slice(0, 3).map(t => lower(t.text)))}.`);
       }
     }
 
-    return { kind, start, end, totalDays, days, entries: inRange.length, tags, habits, topItems, moodByDay, rolling,
+    return { kind, start, end, totalDays, days, entries: inRange.length, tags, habits, topItems, themes, links, moodByDay, rolling,
       heat, slots: SLOTS.map(s => s.name), byMonth, moodAvg, best, worst, compare, summary: lines };
   }
 
@@ -650,7 +763,7 @@
       `## ${fmtDay(d.day)}\n${d.summary}\nTags: ${d.tags.map(t => t.tag).join(', ')}. Mood: ${moodLabel(d.mood.avg)}.`)).join('\n');
   }
 
-  const api = { cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+  const api = { lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
     periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Insights = api;

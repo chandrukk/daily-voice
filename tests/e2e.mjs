@@ -48,6 +48,7 @@ function seed() {
   mk(0, 9, 0, 'Took my anger kit to the soccer class.');
   mk(0, 12, 5, 'Finally finished the quarterly report, big relief and proud of it.');
   mk(0, 20, 10, 'Cooked dinner and watched a movie with my wife. Relaxing evening.');
+  for (let i = 0; i <= 3; i++) mk(i, 6, 30, 'Took a bath and made myself tea.');
   return out;
 }
 
@@ -93,7 +94,7 @@ const summary = await card.locator('.summary').innerText();
 check(/day, mostly/.test(summary) && /Main things:/.test(summary), `crisp summary: "${summary}"`);
 check(await card.locator('.top3 li').count() === 3, 'top 3 has three items');
 check(/finished the quarterly report/i.test(await card.locator('.top3 li').first().innerText()), 'the called-out report is #1');
-check(await page.locator('.entry .chip.mood').count() === 4, 'each entry shows a mood chip');
+check(await page.locator('.entry .chip.mood').count() === 5, 'each entry shows a mood chip');
 check(/Your day$/.test(await card.locator('h2').innerText()), 'after 9 PM the card says "Your day"');
 check(await page.locator('.wrapcard').count() === 1, 'wrap-up card shows after the cutoff');
 check(/A week ago/.test(await page.locator('.otd').innerText()), 'On this day shows a week ago');
@@ -214,17 +215,27 @@ if (shots) await page.screenshot({ path: `${shots}/history.png`, fullPage: true 
 await page.click('.tabbar [data-tab="insights"]');
 check(await page.locator('.summary p').count() >= 2, 'week summary has lines');
 check(/You journaled \d of 7 days this week/.test(await page.locator('.summary').innerText()), 'week line counts journaled days');
-check(await page.locator('svg.chart circle').count() >= 1, 'mood chart draws');
+check(await page.locator('.mgrid.week .mtile').count() === 7, 'mood shows one face per day of the week');
+check(await page.locator('.card.videos [data-act="periodVideo"]').count() === 1, 'videos card sits in Insights');
+const themeText = await page.locator('.themes').innerText();
+check(await page.locator('.themelist li').count() >= 2 && /Caring for the kids|Work/.test(themeText), 'top themes listed');
+check(!/took a bath|made myself tea/i.test(themeText), 'routine is left out of top themes');
+await page.click('.card.videos [data-act="periodVideo"]');
+check(/scenes? from your week/.test(await page.locator('#reelStatus').innerText()), 'week video opens from Insights');
+await page.click('[data-act="reelClose"]');
 check(await page.locator('.heat td').count() === 42, 'heatmap is 7 x 6');
 check(await page.locator('.habits li').count() >= 1, 'habits listed');
 if (shots) await page.screenshot({ path: `${shots}/insights-week.png`, fullPage: true });
 await page.click('[data-act="insPrev"]');
 check(await page.locator('[data-act="insNext"]').isEnabled(), 'can step back and forward');
 await page.click('[data-act="insKind"][data-kind="month"]');
-check(/this month/.test(await page.locator('.card').first().innerText()) || await page.locator('.summary').count() >= 0, 'month view renders');
+check(await page.locator('.mgrid.month button.mtile').count() >= 1, 'month view shows a mood calendar');
 if (shots) await page.screenshot({ path: `${shots}/insights-month.png`, fullPage: true });
 await page.click('[data-act="insKind"][data-kind="year"]');
-check(await page.locator('svg.chart rect').count() >= 1, 'year view shows monthly mood bars');
+check(await page.locator('.mgrid.year .mtile').count() === 12, 'year view shows a face per month');
+await page.click('.card.videos [data-act="periodVideo"]');
+check(/scenes? from your year/.test(await page.locator('#reelStatus').innerText()), 'year video opens');
+await page.click('[data-act="reelClose"]');
 
 // Settings: week start, CSV columns, backup v2
 await page.click('.tabbar [data-tab="settings"]');
