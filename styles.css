@@ -397,3 +397,17 @@ ul.links li { margin: 4px 0; }
 .themelist li { margin: 0 0 12px; }
 .themelist li > span { display: block; margin-top: 3px; }
 .themelist .ex { color: var(--ink, inherit); }
+
+/* K1-K5 */
+.followq { border-left: 4px solid var(--brand); }
+.backupline { margin: 4px 6px 12px; align-items: center; }
+.wrappedbtn { width: 100%; margin-top: 8px; background: linear-gradient(90deg, #5b4fc7, #c2410c); }
+.slide.wrapped h2 { font-size: 1.7rem; }
+.bignums { list-style: none; padding: 0; margin: 8px 0; }
+.bignums li { margin: 8px 0; font-size: 1.05rem; }
+.bignums b { font-size: 1.6rem; color: var(--brand); margin-right: 6px; }
+blockquote.quote { margin: 8px 0; padding: 6px 10px; border-left: 3px solid var(--brand); font-style: italic; }
+blockquote.quote cite { display: block; font-style: normal; font-size: .75rem; color: var(--muted); margin-top: 2px; }
+details.seedays summary { cursor: pointer; color: var(--brand); margin-top: 2px; }
+details.seedays .chips { margin-top: 4px; }
+.callbacks .loops li { align-items: center; }
