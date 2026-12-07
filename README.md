@@ -2,7 +2,7 @@
 
 A personal voice journal for iPhone. Tap the mic and talk about your day: chores, how you feel, how work went. Check the words, then save. Later you can look back over days, weeks and months.
 
-**Your data stays on your device.** Entries are saved only in your browser's local storage. Nothing is sent to a server, and nothing personal is stored in this repository. (Voice typing uses Apple's built-in speech recognition, the same one the keyboard mic uses.)
+**Your data stays on your device.** Entries are saved only in your phone browser's own database (IndexedDB). Nothing is sent to a server, and nothing personal is stored in this repository. (Voice typing uses Apple's built-in speech recognition, the same one the keyboard mic uses.)
 
 ## What it does (v3)
 
@@ -16,8 +16,9 @@ A personal voice journal for iPhone. Tap the mic and talk about your day: chores
 | Edit your day | ✏️ Tap **Edit summary and top 3** on the day card and write it your way. The day video, week story and Insights use your words; your entries stay as they were. **Back to automatic** undoes it |
 | Remembered fixes | Fix a misheard word once ("anger kit" → "younger kid"), tap **Always fix**, and new entries get fixed too |
 | Day video | 🎬 A funny ~30-second **stick-figure video** of the day (midnight to 11 PM), with music and jingles. Save it to Photos |
-| History | Every entry grouped by day with a one-line gist, search, and filters by tag, mood and date |
-| Insights | Week, month and year views: summary in 3 lines, mood chart, top things, what you talked about, habits, and when you journal |
+| Morning intention | ☀️ Before noon, say one thing you want to get to today. The evening wrap-up asks if it happened; if not, it becomes an open loop |
+| History | 💬 **Ask your journal** in plain words ("When did I last go to the gym?", "What did I do last week?", "How was my mood in November?"), answered on the phone with the dates and words behind it. Every entry grouped by day with a one-line gist, search, and filters by tag, mood and date |
+| Insights | Week, month and year views: summary in 3 lines, videos, top 5 life themes (tap one for its **story over time**), 👥 **People** (who came up, your mood on those days, what you did together), mood faces, habits, and when you journal. ✨ **Year Wrapped**, shareable as a picture |
 | Settings | Save and restore backups, Export CSV (with tags, mood and things done), when the day is done, week start, remembered fixes, and Delete all, with Undo for single deletes |
 
 Everything above runs on the phone. Nothing is sent anywhere. Plans and next steps are in [docs/BACKLOG.md](docs/BACKLOG.md).
@@ -53,6 +54,8 @@ Then open http://localhost:8000.
 - `index.html`: page shell and tab bar
 - `app.js`: voice capture, entries, history, insights screens, backup, restore and CSV export
 - `insights.js`: tags, mood, things done, day summary and top 3, week/month/year digests (no DOM, tested in Node)
+- `explore.js`: Ask your journal, People and Theme threads (no DOM, tested in Node)
+- `version.js`: the app version; bump it with every release
 - `reel.js`: the stick-figure day video (canvas drawing, Web Audio music, MediaRecorder)
 - `tests/`: unit tests (`node --test tests/*.test.js`) and browser tests (`node tests/e2e.mjs`, needs Playwright)
 - `analysis/daily_voice_starter.ipynb`: a starter notebook for the CSV export

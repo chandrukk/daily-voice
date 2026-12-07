@@ -1,6 +1,6 @@
 /* Daily Voice - a personal voice journal.
- * Talk, review the words, save. All data stays in this browser (localStorage).
- * No server, no accounts.
+ * Talk, review the words, save. All data stays on this phone: entries and settings live in the
+ * browser's database (IndexedDB), with localStorage as the fallback. No server, no accounts.
  */
 'use strict';
 
@@ -9,6 +9,7 @@ const KEY_ENTRIES = 'dv.entries';
 const KEY_META = 'dv.meta';
 const KEY_DRAFT = 'dv.draft';
 
+// Small, quick things (the draft you're typing) stay in localStorage.
 const store = {
   get(key, fallback) {
     try {
@@ -28,6 +29,67 @@ const store = {
     }
   }
 };
+
+// The journal itself lives in IndexedDB (F2): room for years of entries, where localStorage stops at about 5 MB.
+// On the first open after this update, entries move over once from localStorage, are checked, and a copy of the
+// old data is kept for 30 days just in case. If IndexedDB isn't available, the app keeps using localStorage.
+const DB_NAME = 'daily-voice', DB_STORE = 'kv';
+const db = {
+  conn: null,
+  open() {
+    return new Promise((resolve) => {
+      try {
+        if (!window.indexedDB) return resolve(null);
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(DB_STORE)) req.result.createObjectStore(DB_STORE); };
+        req.onsuccess = () => {
+          db.conn = req.result;
+          db.conn.onversionchange = () => { db.conn.close(); db.conn = null; };
+          resolve(db.conn);
+        };
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+        setTimeout(() => resolve(db.conn), 4000); // never hang the app on a stuck database
+      } catch (e) { resolve(null); }
+    });
+  },
+  get(key) {
+    return new Promise((resolve, reject) => {
+      try {
+        const req = db.conn.transaction(DB_STORE, 'readonly').objectStore(DB_STORE).get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      } catch (e) { reject(e); }
+    });
+  },
+  // Writes several keys in one go. The values are copied right away, so later changes in memory can't leak in.
+  put(pairs) {
+    return new Promise((resolve) => {
+      try {
+        const tx = db.conn.transaction(DB_STORE, 'readwrite');
+        const os = tx.objectStore(DB_STORE);
+        Object.entries(pairs).forEach(([k, v]) => os.put(v, k));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = tx.onabort = () => resolve(false);
+      } catch (e) { resolve(false); }
+    });
+  }
+};
+let storageKind = 'local'; // 'idb' once the journal lives in IndexedDB
+let saveFailed = false;
+function persist(key, value) {
+  if (storageKind === 'idb' && db.conn) {
+    db.put({ [key]: value }).then(ok => {
+      if (ok) { saveFailed = false; return; }
+      // The database refused: keep the data safe in localStorage instead, and say so once.
+      if (!saveFailed) toast("Couldn't save to the phone's database. Saved a copy in the browser instead.");
+      saveFailed = true;
+      store.set(key, value);
+    });
+    return true;
+  }
+  return store.set(key, value);
+}
 
 // Entry: { id, ts (ISO time), text, editedAt?, tags? (your own tags), mood? (your own mood, -2..2), followUp? (the question it answers) }
 // Tags, mood and "things done" are worked out by insights.js; tags/mood here are only set when you change them.
@@ -52,10 +114,48 @@ function cleanList(list) {
   const seen = new Set();
   return (Array.isArray(list) ? list : []).map(cleanEntry).filter(e => e && !seen.has(e.id) && seen.add(e.id));
 }
-let entries = cleanList(store.get(KEY_ENTRIES, []));
-let meta = store.get(KEY_META, {});
-const saveEntries = () => store.set(KEY_ENTRIES, entries);
-const saveMeta = () => store.set(KEY_META, meta);
+let entries = [];
+let meta = {};
+const saveEntries = () => persist(KEY_ENTRIES, entries);
+const saveMeta = () => persist(KEY_META, meta);
+
+// Loads the journal, moving it from localStorage to IndexedDB the first time.
+async function loadJournal() {
+  const conn = await db.open();
+  if (conn) {
+    try {
+      const moved = await db.get('movedAt');
+      if (moved) {
+        entries = cleanList(await db.get(KEY_ENTRIES));
+        meta = (await db.get(KEY_META)) || {};
+        if (typeof meta !== 'object' || Array.isArray(meta)) meta = {};
+        storageKind = 'idb';
+        // The pre-move copy is only a safety net: drop it after 30 days.
+        if (daysBetween(dateKey(new Date(moved)), todayKey()) > 30) { localStorage.removeItem('dv.entries.premove'); localStorage.removeItem('dv.meta.premove'); }
+        return;
+      }
+      const oldEntries = cleanList(store.get(KEY_ENTRIES, []));
+      const oldMeta = store.get(KEY_META, {}) || {};
+      const at = new Date().toISOString();
+      if (await db.put({ [KEY_ENTRIES]: oldEntries, [KEY_META]: oldMeta, movedAt: at })) {
+        const check = await db.get(KEY_ENTRIES);
+        if (Array.isArray(check) && check.length === oldEntries.length) {
+          entries = oldEntries; meta = oldMeta; storageKind = 'idb';
+          try {
+            const rawE = localStorage.getItem(KEY_ENTRIES), rawM = localStorage.getItem(KEY_META);
+            if (rawE) localStorage.setItem('dv.entries.premove', rawE);
+            if (rawM) localStorage.setItem('dv.meta.premove', rawM);
+            localStorage.removeItem(KEY_ENTRIES); localStorage.removeItem(KEY_META);
+          } catch (e) { /* the copy is a nice-to-have */ }
+          return;
+        }
+      }
+    } catch (e) { /* fall back to localStorage below */ }
+  }
+  storageKind = 'local';
+  entries = cleanList(store.get(KEY_ENTRIES, []));
+  meta = store.get(KEY_META, {}) || {};
+}
 
 // ---------- Helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -494,6 +594,10 @@ function renderWrap() {
     <ol class="top3">${d.top3.map(t => `<li><b>${t.pinned ? '★ ' : ''}${esc(t.text)}</b></li>`).join('')}</ol>
     ${d.items.length > 1 ? `<p class="small muted">Not right? Tap up to 3 things to pin them as your top 3.</p>
     <div class="chips">${d.items.slice(0, 12).map(i => { const on = pins.includes(i); return `<button class="chip done${on ? ' on' : ''}" data-act="pin" data-day="${k}" data-item="${esc(i)}" aria-pressed="${on}">${on ? '★' : '☆'} ${esc(i)}</button>`; }).join('')}</div>` : ''}
+    ${intentFor(k) && !intentFor(k).state ? `<div class="intentask"><p class="small muted">☀️ This morning you wanted to</p><p><b>${esc(intentFor(k).text)}</b></p>
+      <p class="small">Did it happen?</p><div class="row"><button class="btn secondary" data-act="intentYes">Yes ✓</button>
+      <button class="btn secondary" data-act="intentNotYet">Not yet</button></div></div>` : ''}
+    ${intentFor(k) && intentFor(k).state ? `<p class="small muted">☀️ ${intentFor(k).state === 'done' ? `Done: ${esc(intentFor(k).text)} ✓` : `“${esc(intentFor(k).text)}” is on your open loops.`}</p>` : ''}
     <div class="row between">
       <span class="row"><button class="btn link" data-act="wrapClose">Later</button>
       <button class="btn link" data-act="dayEdit" data-day="${k}">✏️ Edit</button></span>
@@ -515,7 +619,7 @@ function backupDue() {
 function backupJSON() {
   return JSON.stringify({ app: 'daily-voice', version: 3, exportedAt: new Date().toISOString(), entries,
     pins: meta.pins || {}, dayEdits: meta.dayEdits || {}, fixes: fixesList(), wraps: meta.wraps || {}, loops: meta.loops || {},
-    loopEdits: meta.loopEdits || {}, callbacks: meta.callbacks || {},
+    loopEdits: meta.loopEdits || {}, callbacks: meta.callbacks || {}, intents: meta.intents || {}, people: peopleList(), peopleNo: meta.peopleNo || [],
     settings: { cutoff: cutoffHour(), weekStart: weekStart() } }, null, 2);
 }
 
@@ -615,6 +719,30 @@ function mergeMeta(data) {
     meta.callbacks = meta.callbacks || {};
     Object.entries(data.callbacks).forEach(([k, v]) => { if (!meta.callbacks[k] && typeof v === 'string') meta.callbacks[k] = v.slice(0, 20); });
   }
+  if (data.intents && typeof data.intents === 'object') {
+    meta.intents = meta.intents || {};
+    Object.entries(data.intents).forEach(([k, v]) => {
+      if (isDay(k) && !meta.intents[k] && v && typeof v.text === 'string' && v.text.trim()) {
+        const it = { text: v.text.trim().slice(0, 90), at: String(v.at || '') };
+        if (['done', 'notyet'].includes(v.state)) it.state = v.state;
+        if (v.doneAt) it.doneAt = String(v.doneAt);
+        meta.intents[k] = it;
+      }
+    });
+  }
+  if (Array.isArray(data.people)) {
+    const have = peopleList();
+    data.people.forEach(p => {
+      if (!p || typeof p.name !== 'string' || !p.name.trim()) return;
+      if (have.some(h => (p.rel && h.rel === p.rel) || X.sameName(h.name, p.name))) return;
+      const c = { id: String(p.id || 'p' + newId()), name: X.cleanName(p.name) };
+      if (p.rel && X.RELATIONS.some(r => r.rel === p.rel)) c.rel = p.rel;
+      if (Array.isArray(p.aliases)) { const a = p.aliases.filter(x => typeof x === 'string').map(X.cleanName).filter(Boolean).slice(0, 5); if (a.length) c.aliases = a; }
+      have.push(c);
+    });
+    meta.people = have;
+  }
+  if (Array.isArray(data.peopleNo)) meta.peopleNo = [...new Set((meta.peopleNo || []).concat(data.peopleNo.filter(x => typeof x === 'string')))].slice(-200);
   if (data.loopEdits && typeof data.loopEdits === 'object') {
     meta.loopEdits = meta.loopEdits || {};
     Object.entries(data.loopEdits).forEach(([k, v]) => {
@@ -746,7 +874,16 @@ function loopsIn(list) {
 }
 function openLoopsNow() {
   const from = addDays(todayKey(), -20);
-  return loopsIn(entries.filter(e => entryDay(e) >= from)).filter(l => !l.state);
+  return loopsIn(entries.filter(e => entryDay(e) >= from)).concat(intentLoops(from)).filter(l => !l.state)
+    .sort((a, b) => a.ts.localeCompare(b.ts));
+}
+// A morning intention that didn't happen becomes an open loop (K11).
+function intentLoops(from) {
+  return Object.entries(meta.intents || {}).filter(([day, it]) => it && it.state === 'notyet' && day >= from).map(([day, it]) => {
+    const key = 'intent|' + day;
+    const st = loopState(key);
+    return { key, text: loopEditOf(key) || it.text, auto: it.text, day, ts: it.at || day + 'T12:00:00.000Z', state: st ? st.state : '', at: st ? st.at : '', intent: true };
+  });
 }
 function loopHint(loop) {
   for (const e of entries) {
@@ -764,13 +901,19 @@ function setLoop(key, state) {
 }
 // Loops you closed on a day count as things done, so they can make that day's top 3.
 function closedOn(day) {
-  return Object.entries(meta.loops || {}).filter(([, v]) => v.state === 'done' && v.at && dateKey(new Date(v.at)) === day)
+  const intent = (meta.intents || {})[day];
+  const mine = intent && intent.state === 'done' ? [{ text: intent.text, why: 'your morning intention', ts: intent.doneAt || intent.at }] : [];
+  return mine.concat(Object.entries(meta.loops || {}).filter(([, v]) => v.state === 'done' && v.at && dateKey(new Date(v.at)) === day)
     .map(([key, v]) => {
       const id = key.split('|')[0];
+      if (id === 'intent') {
+        const it = (meta.intents || {})[key.slice(7)];
+        return it ? { text: loopEditOf(key) || it.text, why: 'closed an open loop', ts: v.at } : null;
+      }
       const e = entries.find(x => x.id === id);
       const l = e && I.openLoops(e.text).find(t => key === id + '|' + I.itemKey(t));
       return l ? { text: loopEditOf(key) || l, why: 'closed an open loop', ts: v.at } : null;
-    }).filter(Boolean);
+    }).filter(Boolean));
 }
 
 let loopEditing = null; // open loop whose wording is being fixed
@@ -844,6 +987,57 @@ function callbacksDue() {
 function callbackQ(c) { return { day: todayKey(), q: `You mentioned “${lowerName(c.text)}”. How did it go?`, cb: c.key }; }
 function closeCallback(key, how) { meta.callbacks = meta.callbacks || {}; meta.callbacks[key] = how; }
 let wrapBox = null;
+
+// ---------- Morning intention (K11) ----------
+// One optional "Today I want to…" in the morning. The evening wrap-up asks if it happened;
+// if not, it becomes an open loop. Stored in meta.intents[day] = { text, at, state?: 'done' | 'notyet', doneAt? }.
+const intentOn = () => meta.intentOn !== false;
+const intentFor = (k) => (meta.intents && meta.intents[k]) || null;
+const isMorning = () => { const h = new Date().getHours(); return h >= 4 && h < 12; };
+let intentEditing = false;
+function intentCardHTML(k) {
+  if (k !== todayKey() || !intentOn()) return '';
+  const it = intentFor(k);
+  if (!it || intentEditing) {
+    if (!intentEditing && (!isMorning() || (meta.intentSkip === k))) return '';
+    return `<div class="card intentcard">
+      <h2>☀️ Morning intention</h2>
+      <p class="muted small">One thing you want to get to today. Tonight's wrap-up asks if it happened.</p>
+      <form class="row askform" data-form="intent">
+        <input type="text" id="intentInput" placeholder="Today I want to…" value="${esc(it ? it.text : '')}" maxlength="90" aria-label="Today I want to" autocomplete="off">
+        <button class="btn" type="submit">Set</button>
+      </form>
+      <div class="row end"><button class="btn link" data-act="${it ? 'intentCancel' : 'intentSkip'}">${it ? 'Cancel' : 'Not today'}</button></div>
+    </div>`;
+  }
+  if (it.state === 'done') return `<div class="intentline done small">☀️ Today's intention: <b>${esc(it.text)}</b> ✓ done</div>`;
+  if (it.state === 'notyet') return `<div class="intentline small muted">☀️ “${esc(it.text)}” moved to your open loops.</div>`;
+  return `<div class="intentline row between"><span>☀️ Today I want to: <b>${esc(it.text)}</b></span>
+    <span class="row"><button class="iconbtn" data-act="intentEdit" aria-label="Change today's intention">✏️</button>
+    <button class="iconbtn ok" data-act="intentDone" aria-label="Mark today's intention done">✓</button></span></div>`;
+}
+function setIntention() {
+  const inp = $('#intentInput');
+  let v = String((inp && inp.value) || '').replace(/\s+/g, ' ').trim().replace(/[.!\s]+$/, '');
+  v = v.replace(/^(today )?i (want|would like|need|plan|hope) to\s+/i, '');
+  if (!v) { toast('Type one thing, or tap Not today'); return; }
+  const k = todayKey();
+  meta.intents = meta.intents || {};
+  const prev = meta.intents[k];
+  meta.intents[k] = { text: v.charAt(0).toUpperCase() + v.slice(1).slice(0, 89), at: (prev && prev.at) || new Date().toISOString() };
+  intentEditing = false;
+  saveMeta();
+  toast(prev ? 'Intention updated' : 'Set for today ☀️');
+  renderToday();
+}
+function answerIntent(state) {
+  const k = todayKey();
+  const it = intentFor(k);
+  if (!it) return;
+  it.state = state;
+  if (state === 'done') it.doneAt = new Date().toISOString(); else delete it.doneAt;
+  saveMeta();
+}
 
 // ---------- On this day (I3) ----------
 function monthsBack(k, n) {
@@ -1016,7 +1210,7 @@ function loopsCardHTML(k) {
       }
       const hint = loopHint(l);
       return `<li>
-        <div class="lt"><b>${esc(l.text)}</b> <span class="muted small">said ${esc(when(l.day))}</span>
+        <div class="lt"><b>${esc(l.text)}</b> <span class="muted small">${l.intent ? '☀️ intention from' : 'said'} ${esc(when(l.day))}</span>
           ${hint ? `<div class="small hint">Looks done: “${esc(hint)}”</div>` : ''}</div>
         <button class="iconbtn" data-act="loopEdit" data-key="${esc(l.key)}" aria-label="Fix the wording of ${esc(l.text)}">✏️</button>
         <button class="iconbtn ok" data-act="loopDone" data-key="${esc(l.key)}" aria-label="Mark ${esc(l.text)} done">✓</button>
@@ -1126,6 +1320,7 @@ function renderToday() {
       </div>
     </div>
 
+    ${intentCardHTML(k)}
     ${misfiledCardHTML(k)}
     ${storyBannerHTML(k)}
     ${wrapCardHTML(k, list)}
@@ -1165,6 +1360,7 @@ function renderHistory() {
         <div class="stat"><div class="v">${streak()}</div><div class="k">day streak</div></div>
       </div>
     </div>
+    ${askCardHTML()}
     <div class="card">
       <input type="search" id="search" placeholder="Search your entries, like walk or laundry" value="${esc(searchQuery)}" aria-label="Search entries">
       <div class="filters">
@@ -1176,6 +1372,36 @@ function renderHistory() {
     </div>
     <div id="results"></div>`;
   renderHistoryResults();
+}
+
+// ---------- Ask your journal (K8) ----------
+// Plain questions, answered on the phone from your own entries, with the dates and words behind the answer.
+let askQ = '';
+let askResult = null;
+const ASK_EXAMPLES = ['When did I last go to the gym?', 'How often did I talk about the kids this month?', 'What did I do last week?',
+  'How was my mood in November?', "What's still open?", 'What was my best day this year?'];
+function askCardHTML() {
+  const r = askResult;
+  return `<div class="card askcard">
+    <h2>💬 Ask your journal</h2>
+    <form class="askform row" data-form="ask">
+      <input type="text" id="askInput" enterkeyhint="search" placeholder="Like: when did I last call Mom?" value="${esc(askQ)}" aria-label="Ask a question about your journal" autocomplete="off">
+      <button class="btn" type="submit">Ask</button>
+    </form>
+    ${r ? `<div class="askanswer" role="status"><p class="ans">${esc(r.answer)}</p>
+      ${r.rows.length ? `<ul class="askrows">${r.rows.map(x => `<li>${x.day ? `<button class="btn link small" data-act="openDay" data-day="${x.day}">${esc(shortDay(x.day))}</button>` : ''}
+        <span>${esc(x.text)}</span></li>`).join('')}</ul>` : ''}
+      <div class="row between"><span class="muted small">Worked out on this phone from your entries.</span>
+        <button class="btn link" data-act="askClear">Clear</button></div></div>`
+    : `<p class="muted small">Ask in plain words. Tap the keyboard mic to say it. Try:</p>
+      <div class="chips">${ASK_EXAMPLES.map(x => `<button class="chip" data-act="askExample" data-q="${esc(x)}">${esc(x)}</button>`).join('')}</div>`}
+  </div>`;
+}
+function runAsk(q) {
+  askQ = String(q || '').trim();
+  if (!askQ) { askResult = null; renderHistory(); return; }
+  askResult = window.Explore.ask(askQ, entries, { today: todayKey(), weekStart: weekStart(), openLoops: openLoopsNow() });
+  renderHistory();
 }
 
 function filteredEntries() {
@@ -1282,15 +1508,132 @@ function themesHTML(p) {
   if (!p.themes || !p.themes.length) return '';
   const max = p.themes[0].score;
   return `<div class="card themes"><h2>Your top ${p.themes.length === 1 ? 'theme' : p.themes.length + ' themes'}</h2>
-    <p class="muted small">Where your time and attention went this ${p.kind}, from how often and how much you talked about it. Everyday routine like a bath, tea, meals or the commute is left out.</p>
+    <p class="muted small">Where your time and attention went this ${p.kind}, from how often and how much you talked about it. Everyday routine like a bath, tea, meals or the commute is left out. Tap a theme to see its story.</p>
     <ol class="themelist">${p.themes.map(t => {
       const facts = [`${t.days} day${t.days === 1 ? '' : 's'}`, `${t.mentions} update${t.mentions === 1 ? '' : 's'}`];
       if (t.hours >= 1) facts.push(`about ${t.hours} h you mentioned`);
-      return `<li><b>${t.emoji} ${esc(t.name)}</b>
+      return `<li><button class="themebtn" data-act="openTheme" data-id="${t.id}" aria-label="See the story of ${esc(t.name)}"><b>${t.emoji} ${esc(t.name)}</b> <span class="go" aria-hidden="true">›</span></button>
         <span class="bt"><span class="bf" style="width:${Math.max(6, Math.round(100 * t.score / max))}%"></span></span>
         <span class="small muted">${esc(facts.join(' · '))}</span>
         ${t.examples.length ? `<span class="small ex">${t.examples.map(esc).join(' · ')}</span>` : ''}</li>`;
     }).join('')}</ol></div>`;
+}
+
+// ---------- People (K7) ----------
+// People you mention, learned from your words; you confirm each one. meta.people = [{ id, name, rel?, aliases? }],
+// meta.peopleNo = names (or "rel:wife") you said aren't people to track.
+const X = window.Explore;
+const peopleList = () => (Array.isArray(meta.people) ? meta.people : []);
+const personById = (id) => peopleList().find(p => p.id === id) || null;
+const whoName = (p) => p.rel ? p.name.replace(/^My /, 'your ').replace(/^The /, 'the ') : p.name;
+function peopleCardHTML(p) {
+  const people = peopleList();
+  const inRange = entries.filter(e => { const d = entryDay(e); return d >= p.start && d <= p.end; });
+  const rows = X.peopleIn(people, inRange);
+  const quiet = people.filter(x => !rows.some(r => r.p.id === x.id));
+  const sugg = X.suggestPeople(entries, people, meta.peopleNo).slice(0, 3);
+  const max = rows.length ? rows[0].days : 1;
+  return `<div class="card people"><h2>👥 People</h2>
+    <p class="muted small">${people.length ? `Who came up this ${p.kind}. Tap a name to see how often, your mood on those days and what you did together.` : 'Daily Voice can learn the people you talk about, like the kids, your wife or a friend. You choose who to add.'}</p>
+    ${rows.length ? `<ul class="peoplelist">${rows.map(r => `<li><button class="personbtn" data-act="openPerson" data-id="${esc(r.p.id)}">
+      <b>${esc(r.p.name)}</b><span class="bt"><span class="bf" style="width:${Math.max(6, Math.round(100 * r.days / max))}%"></span></span>
+      <span class="small muted">${r.days} day${r.days === 1 ? '' : 's'} · ${r.mentions} update${r.mentions === 1 ? '' : 's'}</span></button></li>`).join('')}</ul>` : ''}
+    ${quiet.length ? `<p class="small muted">Not mentioned this ${p.kind}: ${quiet.map(x => `<button class="btn link small" data-act="openPerson" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join(' ')}</p>` : ''}
+    ${sugg.length ? `<div class="suggest">${sugg.map(c => `<div class="row between sugg"><span class="small">Add <b>${esc(c.name)}</b>? <span class="muted">in ${c.count} updates</span></span>
+      <span class="row"><button class="btn secondary" data-act="personAdd" data-name="${esc(c.name)}" data-rel="${esc(c.rel || '')}">Add</button>
+      <button class="btn link" data-act="personNo" data-name="${esc(c.rel ? 'rel:' + c.rel : c.name)}" aria-label="Don't track ${esc(c.name)}">No</button></span></div>`).join('')}</div>` : ''}
+    <form class="row askform" data-form="addPerson">
+      <input type="text" id="personInput" placeholder="Add someone by name" maxlength="40" aria-label="Add a person by name" autocomplete="off">
+      <button class="btn secondary" type="submit">Add</button>
+    </form>
+  </div>`;
+}
+function addPerson(name, rel) {
+  name = X.cleanName(name);
+  if (!name) return null;
+  if (!rel) {
+    const r = X.RELATIONS.find(x => X.sameName(x.name, name) || X.sameName(x.rel, name));
+    if (r) { rel = r.rel; name = r.name; }
+  }
+  const people = peopleList();
+  const have = people.find(p => (rel && p.rel === rel) || X.sameName(p.name, name));
+  if (have) { toast(`${have.name} is already on your list`); return have; }
+  const p = { id: 'p' + newId(), name: rel ? name : name.charAt(0).toUpperCase() + name.slice(1) };
+  if (rel) p.rel = rel;
+  meta.people = people.concat(p);
+  meta.peopleNo = (meta.peopleNo || []).filter(n => !X.sameName(n, name) && n !== 'rel:' + rel);
+  saveMeta();
+  toast(`Added ${p.name}`);
+  return p;
+}
+function addPersonFromInput() {
+  const inp = $('#personInput');
+  const p = addPerson(inp && inp.value);
+  if (p) render();
+}
+function personSheetHTML(id) {
+  const p = personById(id);
+  if (!p) return '<p>That person is no longer on your list.</p>';
+  const st = X.personStats(p, entries, { today: todayKey() });
+  const who = whoName(p);
+  const fmt = (k) => I.parseKey(k).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: I.parseKey(k).getFullYear() !== I.parseKey(todayKey()).getFullYear() ? 'numeric' : undefined });
+  const maxM = Math.max(1, ...st.months.map(m => m.n));
+  const mood = st.mood == null ? '' : st.sure
+    ? `Days with ${esc(who)} were mostly <b>${esc(I.moodLabel(st.mood).toLowerCase())}</b> ${MOOD_EMOJI[Math.round(st.mood)]}, other days ${esc(I.moodLabel(st.other).toLowerCase())}. A pattern, not a cause.`
+    : `Mostly <b>${esc(I.moodLabel(st.mood).toLowerCase())}</b> ${MOOD_EMOJI[Math.round(st.mood)]} on days ${esc(who)} came up (early hint, ${st.days} day${st.days === 1 ? '' : 's'}).`;
+  return `<div class="row between"><h2>${esc(p.name)}</h2><button class="btn link" data-act="sheetClose">Close</button></div>
+    ${st.mentions ? `<p>Came up on <b>${st.days} day${st.days === 1 ? '' : 's'}</b> (${st.mentions} update${st.mentions === 1 ? '' : 's'}). First ${esc(fmt(st.first))}, last ${esc(shortDay(st.last))}.</p>
+    <p class="small">${mood}</p>
+    <h3 class="sub">Last 6 months</h3>
+    <div class="minibars" aria-label="Days with ${esc(p.name)} each month">${st.months.map(m => `<span class="mb${m.n ? '' : ' zero'}"><span class="mbn">${m.n || ''}</span><span class="mbb"><span class="mbf" style="height:${Math.round(100 * m.n / maxM)}%"></span></span><span class="mbl">${esc(m.label)}</span></span>`).join('')}</div>
+    ${st.together.length ? `<h3 class="sub">What you did together</h3><ul class="plain">${st.together.map(t => `<li>${esc(t.text)} <span class="muted small">${esc(shortDay(t.day))}</span></li>`).join('')}</ul>` : ''}
+    ${st.themes.length ? `<p class="small muted">Usually comes up with: ${st.themes.map(t => `${t.emoji} ${esc(t.name.toLowerCase())}`).join(', ')}</p>` : ''}
+    <h3 class="sub">Recent mentions</h3>
+    <ul class="askrows">${st.recent.map(r => `<li><button class="btn link small" data-act="sheetOpenDay" data-day="${r.day}">${esc(shortDay(r.day))}</button> <span>${esc(r.text)}</span></li>`).join('')}</ul>`
+    : `<p class="muted">No mentions yet. When you say ${p.rel ? esc(who) : `“${esc(p.name)}”`} in an entry, it shows up here.</p>`}
+    ${p.rel ? '' : `<form class="row askform" data-form="alias" data-id="${esc(p.id)}">
+      <input type="text" id="aliasInput" placeholder="Also called (like a nickname)" value="${esc((p.aliases || []).join(', '))}" maxlength="80" aria-label="Other names for ${esc(p.name)}">
+      <button class="btn secondary" type="submit">Save</button></form>`}
+    <div class="row end"><button class="btn link danger-text" data-act="personRemove" data-id="${esc(p.id)}">Remove from People</button></div>`;
+}
+
+// ---------- Theme threads (K10) ----------
+function themeSheetHTML(id) {
+  const t = X.themeThread(id, entries);
+  if (!t || !t.count) return '<div class="row between"><h2>Nothing yet</h2><button class="btn link" data-act="sheetClose">Close</button></div>';
+  const fmt = (k) => I.parseKey(k).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: I.parseKey(k).getFullYear() !== I.parseKey(todayKey()).getFullYear() ? 'numeric' : undefined });
+  const open = openLoopsNow().filter(l => t.test(l.text));
+  return `<div class="row between"><h2>${t.emoji} ${esc(t.name)}</h2><button class="btn link" data-act="sheetClose">Close</button></div>
+    <p>Came up on <b>${t.days} day${t.days === 1 ? '' : 's'}</b> since ${esc(fmt(t.first.day))}. Mood on those days: mostly ${esc(I.moodLabel(t.mood).toLowerCase())} ${MOOD_EMOJI[Math.round(t.mood)]}.</p>
+    <p class="small muted">It started with: “${esc(t.first.text)}” (${esc(fmt(t.first.day))}). Latest: “${esc(t.last.text)}” (${esc(shortDay(t.last.day))}).</p>
+    ${open.length ? `<h3 class="sub">Still open</h3><ul class="plain">${open.map(l => `<li>⏳ ${esc(l.text)}</li>`).join('')}</ul>` : ''}
+    ${t.done.length ? `<h3 class="sub">Done</h3><ul class="plain">${t.done.map(d => `<li>✓ ${esc(d.text)} <span class="muted small">${esc(shortDay(d.day))}</span></li>`).join('')}</ul>` : ''}
+    <h3 class="sub">Month by month</h3>
+    ${t.months.map(m => `<div class="thmonth"><p class="small"><b>${esc(m.label)}</b> <span class="muted">${m.days} day${m.days === 1 ? '' : 's'}</span></p>
+      <ul class="askrows">${m.items.map(b => `<li><button class="btn link small" data-act="sheetOpenDay" data-day="${b.day}">${esc(I.parseKey(b.day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</button> <span>${esc(b.text)}</span></li>`).join('')}</ul>
+      ${m.more ? `<p class="muted small">And ${m.more} more.</p>` : ''}</div>`).join('')}`;
+}
+
+// A full-height sheet for a person or a theme.
+let sheet = null; // { box, kind, id }
+function openSheet(kind, id) {
+  if (voice.want) stopListening();
+  closeSheet();
+  const box = document.createElement('div');
+  box.className = 'reel-overlay';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', kind === 'person' ? 'Person' : 'Theme story');
+  document.body.appendChild(box);
+  box.addEventListener('click', (ev) => { if (ev.target === box) closeSheet(); });
+  sheet = { box, kind, id };
+  renderSheet();
+}
+function renderSheet() {
+  if (!sheet) return;
+  sheet.box.innerHTML = `<div class="reel-box sheet tall">${sheet.kind === 'person' ? personSheetHTML(sheet.id) : themeSheetHTML(sheet.id)}</div>`;
+}
+function closeSheet() {
+  if (sheet) { sheet.box.remove(); sheet = null; }
 }
 
 // Recap videos for the period on screen, right at the top of Insights.
@@ -1385,6 +1728,7 @@ function renderInsights() {
     ${p.days.length ? `
     ${videosHTML(p)}
     ${themesHTML(p)}
+    ${peopleCardHTML(p)}
     <div class="card"><h2>Your mood</h2>${moodView(p)}</div>
     ${loopsStatHTML(p)}
     <div class="card"><h2>Topics you mentioned</h2><p class="muted small">How many updates touched each topic.</p>${tagBars(p)}</div>
@@ -1441,6 +1785,14 @@ function renderSettings() {
         </div>
       </div>
       <p class="muted small">After you save, Daily Voice may ask one short question about what you said (at most 3 a day, never the same one within a month). Skip any time.</p>
+      <div class="row">
+        <span>Morning intention</span>
+        <div class="segs inline" role="group" aria-label="Ask for a morning intention">
+          <button class="seg${intentOn() ? ' on' : ''}" data-act="setIntentOn" data-v="1" aria-pressed="${intentOn()}">On</button>
+          <button class="seg${!intentOn() ? ' on' : ''}" data-act="setIntentOn" data-v="0" aria-pressed="${!intentOn()}">Off</button>
+        </div>
+      </div>
+      <p class="muted small">Before noon, Today asks for one thing you want to get to. The evening wrap-up asks if it happened.</p>
     </div>
 
     <div class="card">
@@ -1689,7 +2041,7 @@ document.addEventListener('click', (ev) => {
       const v = String(($('#loopEditText') || {}).value || '').replace(/\s+/g, ' ').trim().replace(/[.!\s]+$/, '');
       const key = b.dataset.key;
       meta.loopEdits = meta.loopEdits || {};
-      const auto = (loopsIn(entries.filter(e => e.id === key.split('|')[0])).find(l => l.key === key) || {}).auto;
+      const auto = (loopsIn(entries.filter(e => e.id === key.split('|')[0])).concat(intentLoops('')).find(l => l.key === key) || {}).auto;
       if (!v) { toast('Type the to-do, or tap ✕ to remove it'); break; }
       if (v === auto) delete meta.loopEdits[key]; else meta.loopEdits[key] = v.charAt(0).toUpperCase() + v.slice(1);
       saveMeta(); loopEditing = null; toast('To-do updated'); renderToday();
@@ -1697,6 +2049,28 @@ document.addEventListener('click', (ev) => {
     }
     case 'loopUndo':
       if (lastLoop) { setLoop(lastLoop, ''); lastLoop = null; render(); }
+      break;
+    case 'intentSkip':
+      meta.intentSkip = todayKey(); saveMeta(); renderToday();
+      break;
+    case 'intentEdit':
+      intentEditing = true; renderToday();
+      { const inp = $('#intentInput'); if (inp) inp.focus(); }
+      break;
+    case 'intentCancel':
+      intentEditing = false; renderToday();
+      break;
+    case 'intentDone':
+      answerIntent('done'); toast('Nice, you did it ☀️'); render();
+      break;
+    case 'intentYes':
+      answerIntent('done'); renderWrap(); render();
+      break;
+    case 'intentNotYet':
+      answerIntent('notyet'); toast('Moved to your open loops'); renderWrap(); render();
+      break;
+    case 'setIntentOn':
+      meta.intentOn = b.dataset.v === '1'; saveMeta(); renderSettings();
       break;
     case 'wrapStart':
       openWrap();
@@ -1733,6 +2107,9 @@ document.addEventListener('click', (ev) => {
       break;
     case 'wrappedDismiss':
       meta.wrappedSeen = Number(b.dataset.year); saveMeta(); renderToday();
+      break;
+    case 'wrappedShare':
+      shareWrapped();
       break;
     case 'wrappedVideo': {
       const st = story;
@@ -1783,6 +2160,37 @@ document.addEventListener('click', (ev) => {
     case 'reelClose':
       closeReel();
       break;
+    case 'openTheme':
+      openSheet('theme', b.dataset.id);
+      break;
+    case 'openPerson':
+      openSheet('person', b.dataset.id);
+      break;
+    case 'sheetClose':
+      closeSheet();
+      break;
+    case 'sheetOpenDay':
+      closeSheet(); setTab('today', b.dataset.day);
+      break;
+    case 'personAdd':
+      addPerson(b.dataset.name, b.dataset.rel || ''); render();
+      break;
+    case 'personNo':
+      meta.peopleNo = (meta.peopleNo || []).concat(b.dataset.name).slice(-200); saveMeta(); render();
+      break;
+    case 'personRemove': {
+      const p = personById(b.dataset.id);
+      meta.people = peopleList().filter(x => x.id !== b.dataset.id);
+      if (p) meta.peopleNo = (meta.peopleNo || []).concat(p.rel ? 'rel:' + p.rel : p.name);
+      saveMeta(); closeSheet(); toast(p ? `Removed ${p.name}` : 'Removed'); render();
+      break;
+    }
+    case 'askExample':
+      runAsk(b.dataset.q);
+      break;
+    case 'askClear':
+      askQ = ''; askResult = null; renderHistory();
+      break;
     case 'copyClaude':
       copyForClaude(b.dataset.kind, b.dataset.day);
       break;
@@ -1822,6 +2230,7 @@ document.addEventListener('click', (ev) => {
     case 'doWipe':
       entries = [];
       delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen; delete meta.asked; delete meta.callbacks; delete meta.wrappedSeen;
+      delete meta.intents; delete meta.intentSkip; delete meta.people; delete meta.peopleNo;
       wrapQ = null; followQ = null;
       saveMeta();
       saveEntries();
@@ -1830,6 +2239,24 @@ document.addEventListener('click', (ev) => {
       toast('All entries deleted');
       renderSettings();
       break;
+  }
+});
+
+// Return on the keyboard asks the question.
+document.addEventListener('submit', (ev) => {
+  const f = ev.target.closest('form');
+  if (!f) return;
+  ev.preventDefault();
+  if (f.dataset.form === 'ask') runAsk(($('#askInput') || {}).value);
+  else if (f.dataset.form === 'intent') setIntention();
+  else if (f.dataset.form === 'addPerson') addPersonFromInput();
+  else if (f.dataset.form === 'alias') {
+    const p = personById(f.dataset.id);
+    if (p) {
+      const list = String(($('#aliasInput') || {}).value || '').split(',').map(X.cleanName).filter(Boolean).slice(0, 5);
+      if (list.length) p.aliases = list; else delete p.aliases;
+      saveMeta(); toast('Saved'); renderSheet(); render();
+    }
   }
 });
 
@@ -1858,9 +2285,11 @@ document.addEventListener('change', (ev) => {
 // Also refresh when the evening cutoff passes, so "Your day so far" turns into "Your day"
 // and the wrap-up shows without reopening the app.
 let lastToday = todayKey();
-let lastFinal = isFinal(lastToday);
+let lastFinal = false;
 let needsRender = false;
+let booted = false;
 function checkNewDay() {
+  if (!booted) return;
   const t = todayKey();
   if (t !== lastToday) {
     if (viewDate === lastToday) viewDate = t;
@@ -1968,7 +2397,7 @@ async function reelShare() {
   }
 }
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape') { closeReel(); closeWrap(); closeStory(); }
+  if (ev.key === 'Escape') { closeReel(); closeWrap(); closeStory(); closeSheet(); }
   else if (story && ev.key === 'ArrowRight') storyGo(1);
   else if (story && ev.key === 'ArrowLeft') storyGo(-1);
 });
@@ -2066,7 +2495,7 @@ function openWrapped(year) {
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-label', `Your ${year} Wrapped`);
   document.body.appendChild(box);
-  story = { box, slides: wrappedSlides(w), i: 0, start: w.p.start, end: w.p.end, kind: 'year' };
+  story = { box, slides: wrappedSlides(w), i: 0, start: w.p.start, end: w.p.end, kind: 'year', w };
   box.addEventListener('click', (ev) => {
     if (ev.target.closest('button')) return;
     const r = box.querySelector('.reel-box').getBoundingClientRect();
@@ -2081,7 +2510,8 @@ function renderStory() {
     <div class="dots-row" aria-hidden="true">${slides.map((_, j) => `<i class="${j <= i ? 'on' : ''}"></i>`).join('')}</div>
     ${slides[i]}
     <div class="row between">
-      <button class="btn link" data-act="storyClose">Close</button>
+      <span class="row"><button class="btn link" data-act="storyClose">Close</button>
+      ${story.kind === 'year' ? '<button class="btn link" data-act="wrappedShare">📤 Share image</button>' : ''}</span>
       <div class="row">
         <button class="btn secondary" data-act="storyPrev" ${i === 0 ? 'disabled' : ''} aria-label="Back">‹</button>
         <button class="btn" data-act="storyNext" ${i === slides.length - 1 ? 'disabled' : ''} aria-label="Next">›</button>
@@ -2096,6 +2526,89 @@ function storyGo(n) {
 }
 function closeStory() {
   if (story) { story.box.remove(); story = null; }
+}
+
+// Share Year Wrapped as one picture (a phone-sized poster), drawn on the phone.
+function wrappedImage(w) {
+  const W = 1080, H = 1920;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const bg = g.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, '#2b1f6b'); bg.addColorStop(0.55, '#5b4fc7'); bg.addColorStop(1, '#e0679a');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(255,255,255,0.08)';
+  [[880, 260, 260], [140, 1500, 320], [960, 1700, 180]].forEach(([x, y, r]) => { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); });
+  const font = (size, weight) => `${weight || 400} ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  let y = 110;
+  const text = (t, size, opts) => {
+    opts = opts || {};
+    g.font = font(size, opts.weight);
+    g.fillStyle = opts.color || '#fff';
+    g.textAlign = 'left';
+    const maxW = W - 160, lines = [];
+    let line = '';
+    String(t).split(/\s+/).forEach(word => {
+      const tryL = line ? line + ' ' + word : word;
+      if (g.measureText(tryL).width > maxW && line) { lines.push(line); line = word; } else line = tryL;
+    });
+    if (line) lines.push(line);
+    // y is the top of the line; text is drawn on its baseline.
+    lines.slice(0, opts.max || 4).forEach(l => { g.fillText(l, 80, y + size); y += size * 1.3; });
+    y += opts.gap || 0;
+  };
+  const p = w.p;
+  text('DAILY VOICE', 34, { weight: 700, color: 'rgba(255,255,255,0.75)', gap: 16 });
+  text(`My ${w.year} Wrapped`, 92, { weight: 800, gap: 50 });
+  text(w.persona.name, 70, { weight: 800, color: '#ffe08a', gap: 0 });
+  text(w.persona.line, 40, { color: 'rgba(255,255,255,0.9)', gap: 50 });
+  // Numbers in a row
+  const nums = [[w.daysLogged, 'days'], [p.entries, 'updates'], [w.things, 'things done'], [w.longestRun, 'day run']];
+  nums.forEach(([n, l], i) => {
+    const x = 80 + i * 235;
+    g.textAlign = 'left';
+    g.font = font(72, 800); g.fillStyle = '#fff'; g.fillText(Number(n).toLocaleString(), x, y + 60);
+    g.font = font(30, 500); g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillText(l, x, y + 105);
+  });
+  y += 190;
+  if (p.themes.length) {
+    text('Where my year went', 40, { weight: 700, color: 'rgba(255,255,255,0.8)', gap: 6 });
+    p.themes.slice(0, 5).forEach((t, i) => text(`${i + 1}. ${t.emoji} ${t.name}`, 48, { weight: 600, max: 1, gap: 4 }));
+    y += 50;
+  }
+  const faces = p.byMonth.map(m => (m.mood == null ? '·' : MOOD_EMOJI[Math.round(m.mood)]));
+  text('My year in moods', 40, { weight: 700, color: 'rgba(255,255,255,0.8)', gap: 20 });
+  g.font = font(62); g.textAlign = 'center';
+  faces.forEach((f, i) => {
+    const x = 80 + 40 + (i % 6) * 150, yy = y + 50 + Math.floor(i / 6) * 120;
+    g.fillStyle = '#fff'; g.fillText(f, x, yy);
+    g.font = font(26, 500); g.fillStyle = 'rgba(255,255,255,0.75)';
+    g.fillText(new Date(2000, i, 1).toLocaleDateString(undefined, { month: 'short' }), x, yy + 42);
+    g.font = font(62);
+  });
+  y += 300;
+  if (w.happiest) text(`Happiest month: ${new Date(2000, w.happiest.month, 1).toLocaleDateString(undefined, { month: 'long' })}`, 44, { weight: 700, gap: 30 });
+  // No quotes from your entries here: a picture you share shouldn't carry private words by surprise.
+  if (p.best) text(`Best day: ${I.parseKey(p.best.day).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}`, 44, { weight: 700, gap: 20 });
+  g.textAlign = 'left'; g.font = font(30, 500); g.fillStyle = 'rgba(255,255,255,0.7)';
+  g.fillText('Made on my phone with Daily Voice', 80, H - 90);
+  return new Promise(resolve => c.toBlob(b => resolve(b), 'image/png'));
+}
+async function shareWrapped() {
+  if (!story || !story.w) return;
+  const blob = await wrappedImage(story.w);
+  if (!blob) { toast("Couldn't make the picture on this phone."); return; }
+  const file = new File([blob], `daily-voice-${story.w.year}-wrapped.png`, { type: 'image/png' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: `My ${story.w.year} Wrapped` });
+      return;
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+  }
+  downloadFile(file);
+  toast('Picture saved');
 }
 
 // ---------- Copy for Claude ----------
@@ -2123,6 +2636,10 @@ async function askPersist() {
   } catch (e) { /* not supported: backups still protect you */ }
 }
 function storageNote() {
+  const where = storageKind === 'idb' ? "Your journal is kept in the phone's app database, with room for years of entries. " : '';
+  return where + persistNote();
+}
+function persistNote() {
   if (persisted === true) return 'This phone is keeping your journal as persistent storage.';
   if (persisted === false) return "Safari hasn't marked this journal as persistent yet. Adding the app to your home screen and saving backups keeps it safe.";
   return '';
@@ -2134,7 +2651,7 @@ function storageNote() {
 // otherwise show a small "New version ready" bar.
 const APP_VERSION = window.DV_VERSION || 'dev';
 let updateReady = null, checkingUpdate = false;
-const idleForReload = () => !voice.want && !draftText().trim() && !editingId && !dayEditing && !loopEditing && !reel && !story && !wrapBox && !wrapQ && !followQ;
+const idleForReload = () => !voice.want && !draftText().trim() && !editingId && !dayEditing && !loopEditing && !reel && !story && !wrapBox && !wrapQ && !followQ && !sheet && !intentEditing;
 async function checkForUpdate(manual) {
   if (location.protocol === 'file:') return;
   if (checkingUpdate) return;
@@ -2175,10 +2692,16 @@ function updatedToast() {
 }
 
 // ---------- Start ----------
-setTab('today');
-updatedToast();
-setTimeout(checkForUpdate, 1500);
-askPersist();
+loadJournal().then(() => {
+  booted = true;
+  lastToday = todayKey();
+  lastFinal = isFinal(lastToday);
+  viewDate = todayKey();
+  setTab('today');
+  updatedToast();
+  setTimeout(checkForUpdate, 1500);
+  askPersist();
+});
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
