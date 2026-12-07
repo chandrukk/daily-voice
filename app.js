@@ -1411,6 +1411,8 @@ function renderSettings() {
         ${meta.lastBackup ? `Last backup: ${esc(new Date(meta.lastBackup).toLocaleDateString())}.` : 'No backup saved yet.'}
         CSV is for Excel or Python analysis, with tags, mood and things done in their own columns.</p>
       <p class="muted small" id="persistNote">${storageNote()}</p>
+      <div class="row between"><span class="small muted">App version ${esc(APP_VERSION)}</span>
+        <button class="btn link" data-act="checkUpdate">Check for updates</button></div>
       <input type="file" id="restoreFile" accept="application/json,.json" hidden>
     </div>
 
@@ -1801,6 +1803,9 @@ document.addEventListener('click', (ev) => {
     case 'backup':
       saveBackup();
       break;
+    case 'checkUpdate':
+      checkForUpdate(true);
+      break;
     case 'restore':
       $('#restoreFile').click();
       break;
@@ -1880,7 +1885,7 @@ function backToToday() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (voice.want) stopListening(); }
-  else backToToday();
+  else { backToToday(); checkForUpdate(); }
 });
 window.addEventListener('pageshow', backToToday);
 setInterval(checkNewDay, 60000);
@@ -2123,8 +2128,56 @@ function storageNote() {
   return '';
 }
 
+// ---------- Updates ----------
+// A home-screen app on iPhone is usually resumed, not restarted, so it can keep showing an old version.
+// Each time it opens, ask the server for the latest version number; refresh when nothing is in progress,
+// otherwise show a small "New version ready" bar.
+const APP_VERSION = window.DV_VERSION || 'dev';
+let updateReady = null, checkingUpdate = false;
+const idleForReload = () => !voice.want && !draftText().trim() && !editingId && !dayEditing && !loopEditing && !reel && !story && !wrapBox && !wrapQ && !followQ;
+async function checkForUpdate(manual) {
+  if (location.protocol === 'file:') return;
+  if (checkingUpdate) return;
+  checkingUpdate = true;
+  try {
+    const r = await fetch('version.js?t=' + Date.now(), { cache: 'no-store' });
+    const m = r.ok && (await r.text()).match(/DV_VERSION\s*=\s*'([^']+)'/);
+    if (!m || m[1] === APP_VERSION) { if (manual) toast(`You're on the latest version (${APP_VERSION}).`); return; }
+    updateReady = m[1];
+    if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then(g => g && g.update()).catch(() => {});
+    // Refresh straight away if nothing is in progress, but never twice for the same version.
+    if (idleForReload() && sessionStorage.getItem('dv.updating') !== updateReady) { applyUpdate(); return; }
+    showUpdateBar();
+  } catch (e) { if (manual) toast("Couldn't check for updates. Are you online?"); }
+  finally { checkingUpdate = false; }
+}
+function applyUpdate() {
+  try { sessionStorage.setItem('dv.updating', updateReady || ''); } catch (e) { /* private mode */ }
+  location.reload();
+}
+function showUpdateBar() {
+  if (document.getElementById('updbar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'updbar';
+  bar.className = 'updbar';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = '<span>✨ A new version of Daily Voice is ready.</span><button class="btn" id="updNow">Update now</button>';
+  document.body.appendChild(bar);
+  bar.querySelector('#updNow').addEventListener('click', () => {
+    if (draftText().trim()) toast('Your unsaved words are kept.');
+    applyUpdate();
+  });
+}
+function updatedToast() {
+  let was = null;
+  try { was = sessionStorage.getItem('dv.updating'); } catch (e) { /* ignore */ }
+  if (was && was === APP_VERSION) { sessionStorage.removeItem('dv.updating'); setTimeout(() => toast(`Updated to the latest version ✨ (${APP_VERSION})`), 300); }
+}
+
 // ---------- Start ----------
 setTab('today');
+updatedToast();
+setTimeout(checkForUpdate, 1500);
 askPersist();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

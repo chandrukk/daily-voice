@@ -412,6 +412,23 @@ await page.click('[data-act="reelClose"]');
 await page.click('.tabbar [data-tab="today"]');
 check(await page.locator('[data-act="openWrapped"]').count() === 0, 'the Wrapped banner goes away once seen');
 
+// Updates: a newer version on the server shows a bar (or refreshes when idle)
+check(/App version \d{4}\./.test(await (async () => { await page.click('.tabbar [data-tab="settings"]'); return page.locator('#app').innerText(); })()), 'Settings shows the app version');
+await page.click('.tabbar [data-tab="today"]');
+await page.route('**/version.js?*', r => r.fulfill({ status: 200, contentType: 'text/javascript', body: "self.DV_VERSION = '2099.01.01.1';" }));
+await page.fill('#draft', 'Half-written thought');
+await page.dispatchEvent('#draft', 'input');
+await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+await page.waitForSelector('#updbar', { timeout: 5000 }).catch(() => {});
+check(await page.locator('#updbar').count() === 1, 'a newer version shows "New version ready" while you are typing');
+await page.fill('#draft', '');
+await page.dispatchEvent('#draft', 'input');
+const nav = page.waitForEvent('framenavigated', { timeout: 8000 }).then(() => true).catch(() => false);
+await page.click('#updNow');
+check(await nav, 'Update now refreshes the app');
+await page.waitForLoadState('load');
+await page.unroute('**/version.js?*');
+
 // Wide layout overflow check
 const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
 check(!overflow, 'no sideways scrolling');

@@ -70,3 +70,7 @@ Then open http://localhost:8000.
 `{ "app": "daily-voice", "version": 3, "exportedAt": "...", "entries": [ { "id", "ts", "text", "editedAt?", "tags?", "mood?" } ], "pins": { "YYYY-MM-DD": ["..."] }, "dayEdits": { "YYYY-MM-DD": { "summary?", "top3?": ["..."] } }, "fixes": [ { "from", "to" } ], "wraps": { "YYYY-MM-DD": true }, "loops": { "<entryId>|<item>": { "state": "done|dismissed", "at" } }, "settings": { "cutoff", "weekStart" } }`
 
 `tags` and `mood` are only stored when you changed them by hand. Open loops themselves are worked out from the text; only what you did with them is stored. Version 1 and 2 backups still restore.
+
+## Updates
+
+The app checks for a newer version each time you open it. If you're not typing, it refreshes by itself; otherwise a "New version ready · Update now" bar appears. Settings shows the version you're on. Release checklist: bump `DV_VERSION` in `version.js` (the offline cache name comes from it).
