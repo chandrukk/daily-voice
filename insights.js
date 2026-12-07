@@ -586,20 +586,106 @@
       const mood = moods.reduce((t, v) => t + v, 0) / moods.length;
       const name = s.id === 'events' && s.events && s.kidsEvents / s.events >= 0.5 ? "Planning the kids' events" : theme.name;
       return { id: s.id, name, emoji: theme.emoji, score: s.score, days: s.days.size, mentions: s.mentions,
-        hours: Math.round(s.hours * 2) / 2, examples, mood, moodDiff: mood - overall, entries: moods.length };
+        hours: Math.round(s.hours * 2) / 2, examples, mood, moodDiff: mood - overall, entries: moods.length, dayList: [...s.days].sort() };
     });
   }
 
-  // Themes whose updates tend to come with a better or worse mood than usual.
+  // Themes linked to a better or worse mood (K3).
+  // With 3+ days that have the theme and 3+ days without it, compare those days (sure).
+  // With less data, compare the theme's updates with your usual mood (early hint).
   function moodLinks(list) {
     if (list.length < 4) return { lifts: [], weighs: [] };
-    const all = lifeThemes(list, THEMES.length).filter(t => t.entries >= 2 && t.entries < list.length);
-    const sure = (t) => t.entries >= 5 && t.days >= 3;
-    const out = (arr) => arr.map(t => ({ id: t.id, name: t.name, emoji: t.emoji, mood: t.mood, diff: t.moodDiff, entries: t.entries, sure: sure(t) }));
+    const byDay = {};
+    list.forEach(e => { (byDay[dayOf(e)] = byDay[dayOf(e)] || []).push(analyze(e).mood); });
+    const dayMood = {};
+    Object.keys(byDay).forEach(k => { dayMood[k] = byDay[k].reduce((t, v) => t + v, 0) / byDay[k].length; });
+    const allDays = Object.keys(dayMood);
+    const avg = (ks) => ks.reduce((t, k) => t + dayMood[k], 0) / ks.length;
+    const rows = lifeThemes(list, THEMES.length).filter(t => t.entries >= 2 && t.entries < list.length).map(t => {
+      const withD = t.dayList, without = allDays.filter(k => !withD.includes(k));
+      if (withD.length >= 3 && without.length >= 3) {
+        const a = avg(withD), b = avg(without);
+        return { id: t.id, name: t.name, emoji: t.emoji, mood: a, other: b, diff: a - b, entries: t.entries,
+          daysWith: withD.length, daysWithout: without.length, days: withD, sure: true };
+      }
+      return { id: t.id, name: t.name, emoji: t.emoji, mood: t.mood, other: null, diff: t.moodDiff, entries: t.entries,
+        daysWith: withD.length, daysWithout: without.length, days: withD, sure: false };
+    });
     return {
-      lifts: out(all.filter(t => t.moodDiff >= 0.35).sort((a, b) => b.moodDiff - a.moodDiff).slice(0, 3)),
-      weighs: out(all.filter(t => t.moodDiff <= -0.35).sort((a, b) => a.moodDiff - b.moodDiff).slice(0, 3))
+      lifts: rows.filter(t => t.diff >= 0.35).sort((a, b) => b.sure - a.sure || b.diff - a.diff).slice(0, 3),
+      weighs: rows.filter(t => t.diff <= -0.35).sort((a, b) => b.sure - a.sure || a.diff - b.diff).slice(0, 3)
     };
+  }
+
+  // ---------- One more question (K2) ----------
+  // One short follow-up, picked from what you just said. key lets the app avoid repeating itself.
+  function followUp(e) {
+    const text = String((e && e.text) || '');
+    if ((text.match(/\S+/g) || []).length < 4) return null;
+    const a = analyze(e);
+    const has = (t) => a.tags.includes(t);
+    const loop = openLoops(text).filter(makesSense)[0];
+    const kids = KID_RE.test(text);
+    const rules = [
+      [loop, 'loop', `What's the first small step for “${loop && lower(loop)}”?`],
+      [has('Work') && a.mood <= -1, 'work-low', 'What made work feel heavy?'],
+      [kids && a.mood <= -1, 'kids-low', 'What would make things easier with the kids?'],
+      [a.mood <= -1, 'low', 'What would help a little right now?'],
+      [has('Work') && a.mood >= 1, 'work-high', 'What went well at work?'],
+      [kids && a.mood >= 1, 'kids-high', 'What was the best moment with the kids?'],
+      [has('Family') && a.mood >= 1, 'family-high', 'What made that time together good?'],
+      [a.mood >= 1.5, 'high', 'What made it so good?'],
+      [has('Exercise'), 'exercise', 'How did you feel afterwards?'],
+      [has('Social'), 'social', 'What did you talk about?'],
+      [has('Learning'), 'learning', "What's one thing you took away?"],
+      [has('Health'), 'health', 'How are you feeling now?'],
+      [kids, 'kids', 'How are the kids doing?'],
+      [has('Work'), 'work', "What's the one work thing on your mind?"]
+    ];
+    const hit = rules.filter(r => r[0]).map(r => ({ key: r[1], q: r[2] }));
+    return hit.length ? hit : null; // in order of fit; the app skips ones asked lately
+  }
+
+  // ---------- "How did it go?" callbacks (K4) ----------
+  // Spots plans with a day attached: "dentist appointment tomorrow", "interview on Friday", "party on the 12th".
+  const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const PLAN_LEAD = /^(and |so |also |then |but )?(i|we)?\s*('ve|'m|'ll|have|has|had|got|will|am|are|is|need to|have to|gotta|plan to|planning to|going to|gonna)?\s*(got |have |a |an |my |our |the )*/i;
+  const NOT_PLAN = /\b(was|were|went|did|had|yesterday|last)\b/i;
+  function futureMentions(e) {
+    const out = [];
+    const day = dayOf(e);
+    const base = parseKey(day);
+    String(e.text || '').replace(/[’]/g, "'").split(/[.!?;\n]+/).forEach(sentence => {
+      const s = sentence.trim();
+      if (!s || NOT_PLAN.test(s)) return;
+      let target = null, m;
+      const low = s.toLowerCase();
+      if (/\btomorrow\b/.test(low)) target = addDays(day, 1);
+      else if ((m = low.match(/\b(?:on|this|next|coming)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/))) {
+        const want = WEEKDAYS.indexOf(m[1]);
+        let n = (want - base.getDay() + 7) % 7 || 7;
+        target = addDays(day, n);
+      } else if ((m = low.match(/\bon the (\d{1,2})(?:st|nd|rd|th)\b/)) || (m = low.match(new RegExp('\\bon (' + MONTHS.join('|') + ') (\\d{1,2})(?:st|nd|rd|th)?\\b')))) {
+        let d, mo;
+        if (m.length === 2) { d = +m[1]; mo = base.getMonth(); if (d <= base.getDate()) mo++; }
+        else { mo = MONTHS.indexOf(m[1]); d = +m[2]; }
+        const t = new Date(base.getFullYear() + (mo < base.getMonth() ? 1 : 0), mo, d);
+        if (t.getDate() === d) target = dateKey(t);
+      }
+      if (!target || target <= day || target > addDays(day, 31)) return;
+      // What's happening: the sentence without the time words and the lead-in.
+      let what = s.replace(/\b(tomorrow( morning| afternoon| evening| night)?|(on|this|next|coming) (sunday|monday|tuesday|wednesday|thursday|friday|saturday)( morning| afternoon| evening| night)?|on the \d{1,2}(st|nd|rd|th)|on [a-z]+ \d{1,2}(st|nd|rd|th)?)\b/gi, ' ')
+        .replace(/\s+/g, ' ').trim();
+      what = what.split(/,\s*|\s+(?:and then|but|so)\s+/i).find(c => c.split(/\s+/).length >= 2) || what;
+      what = what.replace(PLAN_LEAD, '').trim();
+      const ws = trimTail(what.split(/\s+/).slice(0, 9));
+      const words2 = words(ws);
+      if (words2.length < 1 || !words2.some(w => w.length > 3 && !STOP.has(w))) return;
+      if (/[^a-z0-9 '’&-]/i.test(ws)) return;
+      out.push({ text: ws, day: target, from: day, key: e.id + '|' + itemKey(ws) });
+    });
+    return out;
   }
 
   const SLOTS = [
@@ -722,6 +808,48 @@
       heat, slots: SLOTS.map(s => s.name), byMonth, moodAvg, best, worst, compare, summary: lines };
   }
 
+  // ---------- Year Wrapped (K1) ----------
+  const PERSONAS = [
+    { when: ['kids', 'work'], name: 'The Juggler', line: 'Kids and work, kept in the air all year.' },
+    { when: ['kids', 'events'], name: 'The Party Planner', line: 'Birthdays, recitals and outings: you made them happen.' },
+    { when: ['kids'], name: 'The Family Captain', line: 'The kids were at the centre of your year.' },
+    { when: ['work', 'learning'], name: 'The Builder', line: 'Heads down, getting better at things.' },
+    { when: ['work'], name: 'The Steady Hand', line: 'Work got your attention, day after day.' },
+    { when: ['health'], name: 'The Mover', line: 'You kept moving this year.' },
+    { when: ['family'], name: 'The Heart of the Home', line: 'Family came first.' },
+    { when: ['social'], name: 'The Connector', line: 'You kept your people close.' },
+    { when: ['home'], name: 'The Fixer', line: 'The house got a lot of love.' }
+  ];
+  function yearWrapped(allEntries, anchorKey, opts) {
+    const p = periodDigest(allEntries, 'year', anchorKey, Object.assign({}, opts, { compare: false }));
+    if (!p.days.length) return null;
+    const keys = p.days.map(d => d.day);
+    let run = 1, best = 1;
+    for (let i = 1; i < keys.length; i++) { run = addDays(keys[i - 1], 1) === keys[i] ? run + 1 : 1; best = Math.max(best, run); }
+    const months = p.byMonth.filter(m => m.days);
+    const happiest = months.length > 1 ? months.slice().sort((a, b) => b.mood - a.mood || b.days - a.days)[0] : null;
+    const inRange = allEntries.filter(e => { const k = dayOf(e); return k >= p.start && k <= p.end; }).sort((a, b) => a.ts.localeCompare(b.ts));
+    // One quote per month: the most heartfelt sentence you said, kept short.
+    const quotes = [];
+    for (let m = 0; m < 12; m++) {
+      const cands = [];
+      inRange.filter(e => parseKey(dayOf(e)).getMonth() === m).forEach(e => {
+        String(e.text).split(/[.!?\n]+/).forEach(x => {
+          const t = x.trim(); const n = (t.match(/\S+/g) || []).length;
+          if (n >= 4 && n <= 18 && !ROUTINE.test(t)) cands.push({ text: capFirst(t), score: moodRaw(t) + (IMPORTANT.test(t) ? 1.5 : 0) + n / 20, day: dayOf(e) });
+        });
+      });
+      if (cands.length) quotes.push(Object.assign({ month: m }, cands.sort((a, b) => b.score - a.score)[0]));
+    }
+    const ids = p.themes.slice(0, 2).map(t => t.id);
+    const persona = PERSONAS.find(x => x.when.every(w => ids.includes(w))) || PERSONAS.find(x => x.when.length === 1 && x.when[0] === ids[0]) ||
+      { name: 'The Storyteller', line: 'You showed up and said how it was.' };
+    const words = inRange.reduce((t, e) => t + analyze(e).words, 0);
+    const things = p.days.reduce((t, d) => t + d.items.length, 0);
+    return { year: parseKey(p.start).getFullYear(), p, daysLogged: keys.length, longestRun: best, happiest, quotes, persona, words, things,
+      first: inRange[0], last: inRange[inRange.length - 1], themeByMonth: months.map(m => ({ month: m.month, top: lifeThemes(inRange.filter(e => parseKey(dayOf(e)).getMonth() === m.month), 1)[0] || null })) };
+  }
+
   // ---------- Copy for Claude ----------
   function claudePrompt(kind, allEntries, anchorKey, opts) {
     opts = opts || {};
@@ -763,7 +891,7 @@
       `## ${fmtDay(d.day)}\n${d.summary}\nTags: ${d.tags.map(t => t.tag).join(', ')}. Mood: ${moodLabel(d.mood.avg)}.`)).join('\n');
   }
 
-  const api = { lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+  const api = { yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
     periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Insights = api;

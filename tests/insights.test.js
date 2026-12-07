@@ -302,3 +302,42 @@ test('hours mentioned are picked up', () => {
   assert.equal(I.hoursIn('half an hour walk'), 0.5);
   assert.equal(I.hoursIn('the whole afternoon at the recital'), 3);
 });
+
+test('callbacks: plans with a day attached', () => {
+  const mk = (text) => ({ id: 'f1', ts: new Date(2026, 11, 7, 10).toISOString(), text }); // Monday 7 Dec
+  assert.deepEqual(I.futureMentions(mk('I have a dentist appointment tomorrow')).map(x => [x.text, x.day]), [['dentist appointment', '2026-12-08']]);
+  assert.equal(I.futureMentions(mk('Big interview on Friday, a bit nervous'))[0].day, '2026-12-11');
+  assert.equal(I.futureMentions(mk("Riya's birthday party on the 12th"))[0].text, "Riya's birthday party");
+  assert.equal(I.futureMentions(mk('School play on January 3rd'))[0].day, '2027-01-03');
+  assert.deepEqual(I.futureMentions(mk('Went to the store yesterday')), []);
+  assert.deepEqual(I.futureMentions(mk('Party on the 31st of nothing')).length <= 1, true);
+});
+
+test('one more question fits what you said', () => {
+  const mk = (text) => ({ id: 'q', ts: new Date(2026, 11, 7, 10).toISOString(), text });
+  assert.equal(I.followUp(mk('Long stressful day at work, boss was angry'))[0].key, 'work-low');
+  assert.equal(I.followUp(mk('Took the kids to the park, it was lovely'))[0].key, 'kids-high');
+  assert.equal(I.followUp(mk('I need to call the plumber about the sink'))[0].key, 'loop');
+  assert.equal(I.followUp(mk('ok')), null);
+});
+
+test('mood patterns compare days with and without a theme', () => {
+  const all = [];
+  for (let d = 1; d <= 8; d++) {
+    all.push(entry(d % 2 ? 'Went for a run in the park, felt great' : 'Sat at my desk answering emails, tired', new Date(2026, 11, d, 8).toISOString()));
+  }
+  const L = I.moodLinks(all);
+  const run = L.lifts.find(t => t.id === 'health');
+  assert.ok(run && run.sure && run.daysWith === 4 && run.daysWithout === 4);
+});
+
+test('year wrapped: numbers, persona and quotes', () => {
+  const all = [];
+  for (let d = 1; d <= 20; d++) all.push(entry(d % 2 ? 'Picked up the kids from school and helped with homework, it was fun' : 'Long meeting with the client about the project, finally shipped it', new Date(2026, 10, d, 10).toISOString()));
+  const w = I.yearWrapped(all, '2026-06-01');
+  assert.equal(w.daysLogged, 20);
+  assert.equal(w.longestRun, 20);
+  assert.equal(w.persona.name, 'The Juggler');
+  assert.equal(w.quotes.length, 1);
+  assert.equal(I.yearWrapped([], '2026-06-01'), null);
+});

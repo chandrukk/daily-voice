@@ -340,6 +340,78 @@ const before2 = await todayCount();
 await mis.locator('[data-act="moveMisfiled"]').click();
 check(await todayCount() === before2 + 1 && await page.locator('.misfiled').count() === 0, 'Move puts it on the day it was said');
 
+// K2: one more question after an entry
+await page.click('.tabbar [data-tab="today"]');
+await page.fill('#draft', 'Long stressful day at work, the boss was angry about the deadline.');
+await page.dispatchEvent('#draft', 'input');
+await page.click('#saveEntry');
+check(/work feel heavy/.test(await page.locator('.followq').innerText().catch(() => '')), 'a follow-up question shows after saving');
+if (shots) await page.screenshot({ path: `${shots}/followup.png` });
+await page.fill('#draft', 'The release slipped again and nobody told me.');
+await page.dispatchEvent('#draft', 'input');
+await page.click('#saveEntry');
+check(await page.locator('.followq').count() === 0 && await page.locator('.entry .fq', { hasText: 'work feel heavy' }).count() === 1, 'the answer is saved with its question');
+await page.fill('#draft', 'Another hard day at work, my manager was frustrated.');
+await page.dispatchEvent('#draft', 'input');
+await page.click('#saveEntry');
+check(!/work feel heavy/.test(await page.locator('.followq').innerText().catch(() => '')), 'the same question is not asked twice in a month');
+await page.click('[data-act="followSkip"]').catch(() => {});
+check(await page.locator('.followq').count() === 0, 'Skip clears the question');
+await page.click('.tabbar [data-tab="settings"]');
+await page.click('[data-act="setFollow"][data-v="0"]');
+await page.click('.tabbar [data-tab="today"]');
+await page.fill('#draft', 'Took the kids to the park and it was lovely.');
+await page.dispatchEvent('#draft', 'input');
+await page.click('#saveEntry');
+check(await page.locator('.followq').count() === 0, 'follow-up questions can be turned off');
+await page.click('.tabbar [data-tab="settings"]');
+await page.click('[data-act="setFollow"][data-v="1"]');
+
+// K4: "How did it go?" for a plan mentioned yesterday
+await page.evaluate(() => {
+  const list = JSON.parse(localStorage.getItem('dv.entries'));
+  const y = new Date(); y.setDate(y.getDate() - 1); y.setHours(19, 0, 0, 0);
+  list.push({ id: 'cb1', ts: y.toISOString(), text: 'Parent teacher meeting tomorrow evening, a bit nervous.' });
+  localStorage.setItem('dv.entries', JSON.stringify(list));
+});
+await page.reload();
+const cb = page.locator('.callbacks');
+check(await cb.count() === 1 && /Parent teacher meeting/.test(await cb.innerText()), 'a plan from yesterday shows under How did it go?');
+if (shots) await cb.screenshot({ path: `${shots}/callbacks.png` });
+await cb.locator('[data-act="cbTell"]').first().click();
+check(/You mentioned “parent teacher meeting”/.test(await page.locator('.followq').innerText()), 'Tell me asks about it above the mic');
+await page.fill('#draft', 'It went well, the teacher said she is doing great in reading.');
+await page.dispatchEvent('#draft', 'input');
+await page.click('#saveEntry');
+check(await page.locator('.callbacks').count() === 0 && await page.evaluate(() => JSON.parse(localStorage.getItem('dv.meta')).callbacks.cb1 !== undefined || Object.keys(JSON.parse(localStorage.getItem('dv.meta')).callbacks).some(k => k.startsWith('cb1|'))), 'answering closes the callback');
+await page.click('[data-act="followSkip"]').catch(() => {});
+
+// K5: backup status on Today
+check(/Backed up today/.test(await page.locator('.backupline').innerText().catch(() => '')), 'Today shows how fresh the backup is');
+
+// K3: mood patterns show their days
+await page.click('.tabbar [data-tab="insights"]');
+await page.click('[data-act="insKind"][data-kind="month"]');
+const lk = page.locator('ul.links li');
+check(await lk.count() >= 1 && await page.locator('details.seedays').count() >= 1, 'mood patterns list the days behind them');
+
+// K1: Year Wrapped
+await page.click('[data-act="insKind"][data-kind="year"]');
+await page.click('[data-act="openWrapped"]');
+check(/Wrapped/.test(await page.locator('.storybox .slide').innerText()), 'Year Wrapped opens');
+if (shots) await page.screenshot({ path: `${shots}/wrapped.png` });
+let wrappedText = '';
+for (let i = 0; i < 15 && await page.locator('[data-act="storyNext"]').isEnabled(); i++) {
+  await page.click('[data-act="storyNext"]');
+  wrappedText += await page.locator('.storybox .slide').innerText() + '\n';
+}
+check(/You were/i.test(wrappedText) && /Where your year went/i.test(wrappedText) && /By the numbers/i.test(wrappedText), 'Wrapped has persona, themes and numbers');
+await page.click('[data-act="wrappedVideo"]');
+check(/scenes? from your year/.test(await page.locator('#reelStatus').innerText()), 'Wrapped ends with the year video');
+await page.click('[data-act="reelClose"]');
+await page.click('.tabbar [data-tab="today"]');
+check(await page.locator('[data-act="openWrapped"]').count() === 0, 'the Wrapped banner goes away once seen');
+
 // Wide layout overflow check
 const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
 check(!overflow, 'no sideways scrolling');

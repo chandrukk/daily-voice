@@ -29,7 +29,7 @@ const store = {
   }
 };
 
-// Entry: { id, ts (ISO time), text, editedAt?, tags? (your own tags), mood? (your own mood, -2..2) }
+// Entry: { id, ts (ISO time), text, editedAt?, tags? (your own tags), mood? (your own mood, -2..2), followUp? (the question it answers) }
 // Tags, mood and "things done" are worked out by insights.js; tags/mood here are only set when you change them.
 const I = window.Insights;
 // Clean up an entry from storage or a backup file so odd values can't break the app.
@@ -45,6 +45,7 @@ function cleanEntry(e) {
     if (tags.length) out.tags = tags;
   }
   if (Number.isInteger(e.mood) && e.mood >= -2 && e.mood <= 2) out.mood = e.mood;
+  if (typeof e.followUp === 'string' && e.followUp.trim()) out.followUp = e.followUp.trim().slice(0, 160);
   return out;
 }
 function cleanList(list) {
@@ -433,14 +434,25 @@ function saveDraftAsEntry() {
   }
   const entry = { id: newId(), ts: ts.toISOString(), text };
   const answering = wrapQ && wrapQ.day === todayKey() && viewDate === todayKey();
+  const following = !answering && followQ && followQ.day === todayKey() && viewDate === todayKey();
   if (answering) entry.tags = I.autoTags(text).filter(t => t !== 'Other').concat('Reflection');
+  if (following) entry.followUp = followQ.q;
   entries.push(entry);
   if (!saveEntries()) { entries.pop(); return; }
   setDraft('');
   voice.base = '';
   if (answering) {
+    if (wrapQ.cb) { closeCallback(wrapQ.cb, 'told'); saveMeta(); }
     finishWrap();
     return;
+  }
+  if (following) {
+    if (followQ.cb) closeCallback(followQ.cb, 'told');
+    followQ = null;
+    saveMeta();
+  } else {
+    followQ = pickFollowUp(entry);
+    if (followQ) { markAsked(followQ.key); saveMeta(); }
   }
   toast(fixed ? 'Saved, with your remembered fixes' : 'Saved');
   if (persisted === false && entries.length === 1) askPersist();
@@ -503,7 +515,7 @@ function backupDue() {
 function backupJSON() {
   return JSON.stringify({ app: 'daily-voice', version: 3, exportedAt: new Date().toISOString(), entries,
     pins: meta.pins || {}, dayEdits: meta.dayEdits || {}, fixes: fixesList(), wraps: meta.wraps || {}, loops: meta.loops || {},
-    loopEdits: meta.loopEdits || {},
+    loopEdits: meta.loopEdits || {}, callbacks: meta.callbacks || {},
     settings: { cutoff: cutoffHour(), weekStart: weekStart() } }, null, 2);
 }
 
@@ -598,6 +610,10 @@ function mergeMeta(data) {
     Object.entries(data.loops).forEach(([k, v]) => {
       if (!meta.loops[k] && v && ['done', 'dismissed'].includes(v.state)) meta.loops[k] = { state: v.state, at: String(v.at || '') };
     });
+  }
+  if (data.callbacks && typeof data.callbacks === 'object') {
+    meta.callbacks = meta.callbacks || {};
+    Object.entries(data.callbacks).forEach(([k, v]) => { if (!meta.callbacks[k] && typeof v === 'string') meta.callbacks[k] = v.slice(0, 20); });
   }
   if (data.loopEdits && typeof data.loopEdits === 'object') {
     meta.loopEdits = meta.loopEdits || {};
@@ -783,6 +799,50 @@ function wrapStreak() {
   return n;
 }
 let wrapQ = null; // { day, q } while the wrap-up question is waiting for an answer
+// One more question (K2) or "How did it go?" (K4): { day, q, key?, cb? } while it waits for an answer.
+let followQ = null;
+const followOn = () => meta.followUps !== false;
+const lowerName = (t) => /^[A-Z][a-z]+'s\b/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1);
+function askedLately(key, days) {
+  const at = meta.asked && meta.asked[key];
+  return !!at && daysBetween(at, todayKey()) < days;
+}
+function markAsked(key) {
+  meta.asked = meta.asked || {};
+  meta.asked[key] = todayKey();
+  // keep the list small
+  Object.keys(meta.asked).forEach(k => { if (daysBetween(meta.asked[k], todayKey()) > 60) delete meta.asked[k]; });
+}
+function pickFollowUp(entry) {
+  if (!followOn() || entryDay(entry) !== todayKey()) return null;
+  const today = Object.values(meta.asked || {}).filter(d => d === todayKey()).length;
+  if (today >= 3) return null; // never more than three a day
+  const opts = I.followUp(entry);
+  const o = opts && opts.find(x => x.key === 'loop' || !askedLately(x.key, 30));
+  return o ? { day: todayKey(), q: o.q, key: o.key } : null;
+}
+// Plans you mentioned with a day attached, due today or yesterday, not yet asked about.
+function callbacksDue() {
+  const t = todayKey(), from = addDays(t, -35);
+  const out = [];
+  const seen = new Set();
+  entries.filter(e => { const d = entryDay(e); return d >= from && d < t; }).forEach(e => {
+    I.futureMentions(e).forEach(c => {
+      if (c.day > t || c.day < addDays(t, -1)) return;
+      if (meta.callbacks && meta.callbacks[c.key]) return;
+      const k = I.itemKey(c.text);
+      if (seen.has(k)) return;
+      // Already talked about it on or after the day? Then no need to ask.
+      const told = entries.some(x => entryDay(x) >= c.day && x.id !== e.id && I.loopClosedBy(c.text, x.text));
+      if (told) return;
+      seen.add(k);
+      out.push(c);
+    });
+  });
+  return out;
+}
+function callbackQ(c) { return { day: todayKey(), q: `You mentioned “${lowerName(c.text)}”. How did it go?`, cb: c.key }; }
+function closeCallback(key, how) { meta.callbacks = meta.callbacks || {}; meta.callbacks[key] = how; }
 let wrapBox = null;
 
 // ---------- On this day (I3) ----------
@@ -836,6 +896,7 @@ function entryHTML(e, highlight) {
     </div>` : '';
   return `<div class="entry" data-id="${esc(e.id)}">
     <div class="time">${esc(timeOf(e))}${e.editedAt ? ' <span class="muted small">(edited)</span>' : ''}</div>
+    ${e.followUp ? `<p class="small muted fq">💬 ${esc(e.followUp)}</p>` : ''}
     <p class="text">${body}</p>
     <div class="chips meta-chips">
       <button class="chip mood ${moodClass(a.mood)}" data-act="editTags" data-id="${esc(e.id)}" aria-label="Mood ${a.moodLabel}${a.moodManual ? ', set by you' : ''}. Tap to change">${MOOD_EMOJI[a.mood]} ${a.moodLabel}</button>
@@ -982,6 +1043,43 @@ function onThisDayHTML(k) {
   </div>`;
 }
 
+// "How did it go?" for plans you mentioned (K4).
+function callbacksCardHTML(k) {
+  if (k !== todayKey() || followQ || wrapQ) return '';
+  const due = callbacksDue();
+  if (!due.length) return '';
+  return `<div class="card callbacks"><h2>💬 How did it go?</h2>
+    <p class="muted small">Things you said were coming up.</p>
+    <ul class="loops">${due.slice(0, 3).map(c => `<li><div class="lt"><b>${esc(c.text)}</b> <span class="muted small">${c.day === todayKey() ? 'today' : 'yesterday'}</span></div>
+      <button class="btn secondary" data-act="cbTell" data-key="${esc(c.key)}">Tell me</button>
+      <button class="iconbtn" data-act="cbDrop" data-key="${esc(c.key)}" aria-label="Don't ask about ${esc(c.text)}">✕</button></li>`).join('')}</ul></div>`;
+}
+
+// Data safety (K5): always show how fresh the backup is, with one tap to save one.
+function backupStatusHTML() {
+  if (!entries.length || backupDue()) return ''; // the banner at the top covers it
+  const n = meta.lastBackup ? daysBetween(dateKey(new Date(meta.lastBackup)), todayKey()) : null;
+  const when = n == null ? 'No backup yet' : n === 0 ? 'Backed up today' : `Last backup ${n} day${n === 1 ? '' : 's'} ago`;
+  return `<div class="backupline row between"><span class="small muted">💾 ${when} · ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} on this phone</span>
+    <button class="btn link" data-act="backup">Back up now</button></div>`;
+}
+
+// Year Wrapped banner in December and the first week of January (K1).
+function wrappedYear() {
+  const d = parseKey(todayKey());
+  if (d.getMonth() === 11) return d.getFullYear();
+  if (d.getMonth() === 0 && d.getDate() <= 7) return d.getFullYear() - 1;
+  return null;
+}
+function wrappedBannerHTML(k) {
+  const y = wrappedYear();
+  if (k !== todayKey() || !y || meta.wrappedSeen === y) return '';
+  if (new Set(entries.filter(e => entryDay(e).startsWith(String(y))).map(entryDay)).size < 3) return '';
+  return `<div class="banner story row between"><span>✨ Your ${y} Wrapped is ready.</span>
+    <span class="row"><button class="btn" data-act="openWrapped" data-year="${y}">Open</button>
+    <button class="btn link" data-act="wrappedDismiss" data-year="${y}" aria-label="Dismiss">✕</button></span></div>`;
+}
+
 // A nudge for the weekly story on the first two days of a new week.
 function storyBannerHTML(k) {
   if (k !== todayKey()) return '';
@@ -1013,7 +1111,10 @@ function renderToday() {
       ${k !== t ? `<div class="pastday" role="status"><p>📅 You're on <b>${esc(longDate(k))}</b>. What you save now goes to that day.</p>
         <button class="btn secondary" data-act="goToday">Back to today</button></div>` : ''}
       ${wrapQ && k === t ? `<div class="wrapq"><p class="small muted">🌙 One question to end your day</p><p class="q">${esc(wrapQ.q)}</p>
-        <div class="row end"><button class="btn link" data-act="wrapSkip">Skip</button></div></div>` : `<p class="muted small mic-hint">${hint}</p>`}
+        <div class="row end"><button class="btn link" data-act="wrapSkip">Skip</button></div></div>`
+        : followQ && k === t ? `<div class="wrapq followq"><p class="small muted">💬 ${followQ.cb ? 'How did it go?' : 'One more question, if you like'}</p><p class="q">${esc(followQ.q)}</p>
+        <div class="row end"><button class="btn link" data-act="followSkip">Skip</button></div></div>`
+        : `<p class="muted small mic-hint">${hint}</p>`}
       ${voiceNoteHTML()}
       <div class="draft">
         <textarea id="draft" aria-label="Your entry" placeholder="Your words show up here. You can fix them before saving.">${esc(draft)}</textarea>
@@ -1029,8 +1130,10 @@ function renderToday() {
     ${storyBannerHTML(k)}
     ${wrapCardHTML(k, list)}
     ${dayCardHTML(k, list)}
+    ${callbacksCardHTML(k)}
     ${loopsCardHTML(k)}
     ${onThisDayHTML(k)}
+    ${wrappedBannerHTML(k)}
 
     <div class="card">
       <div class="row between day-nav">
@@ -1043,7 +1146,8 @@ function renderToday() {
         ? list.map(e => entryHTML(e)).join('')
         : `<p class="muted empty center">${k === t ? 'Nothing yet today. Tap the mic and say how it\'s going.' : 'No entries on this day.'}</p>`}
       ${k !== t ? '<div class="row end"><button class="btn link" data-act="goToday">Back to today</button></div>' : ''}
-    </div>`;
+    </div>
+    ${k === t ? backupStatusHTML() : ''}`;
   updateDraftButtons();
 }
 
@@ -1158,10 +1262,15 @@ function moodView(p) {
     grid = `<div class="mgrid year">${p.byMonth.map(m => moodTile(new Date(2000, m.month, 1).toLocaleDateString(undefined, { month: 'short' }), m.mood, m.days ? `${m.days} day${m.days === 1 ? '' : 's'}` : '', null)).join('')}</div>`;
   }
   const L = p.links || { lifts: [], weighs: [] };
-  const linkLine = (t, up) => `<li>${t.emoji} <b>${esc(t.name)}</b> <span class="muted small">mostly ${esc(I.moodLabel(t.mood).toLowerCase())} when it came up${t.sure ? '' : ', early hint'} (${t.entries} updates)</span></li>`;
+  const fmtD = (k) => I.parseKey(k).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const linkLine = (t) => `<li>${t.emoji} <b>${esc(t.name)}</b>
+    <span class="muted small">${t.sure
+      ? `days with it were mostly ${esc(I.moodLabel(t.mood).toLowerCase())}, other days ${esc(I.moodLabel(t.other).toLowerCase())} (${t.daysWith} vs ${t.daysWithout} days)`
+      : `mostly ${esc(I.moodLabel(t.mood).toLowerCase())} when it came up, early hint (${t.entries} updates)`}</span>
+    <details class="seedays"><summary class="small">See the days</summary><span class="chips">${t.days.map(k => `<button class="chip" data-act="openDay" data-day="${k}">${esc(fmtD(k))}</button>`).join('')}</span></details></li>`;
   const links = L.lifts.length || L.weighs.length ? `
-    ${L.lifts.length ? `<h3 class="sub">What lifts you</h3><ul class="links">${L.lifts.map(t => linkLine(t, true)).join('')}</ul>` : ''}
-    ${L.weighs.length ? `<h3 class="sub">What weighs on you</h3><ul class="links">${L.weighs.map(t => linkLine(t, false)).join('')}</ul>` : ''}
+    ${L.lifts.length ? `<h3 class="sub">What lifts you</h3><ul class="links">${L.lifts.map(linkLine).join('')}</ul>` : ''}
+    ${L.weighs.length ? `<h3 class="sub">What weighs on you</h3><ul class="links">${L.weighs.map(linkLine).join('')}</ul>` : ''}
     <p class="muted small">Compared with your usual mood this ${p.kind}. A pattern, not a cause.</p>` : '';
   return `${head}${grid}${MOOD_LEGEND}
     <p class="muted small">Each face is ${p.kind === 'year' ? 'a month' : 'a day'}, worked out from your words.${p.kind === 'year' ? '' : ' Tap one to open that day.'}</p>${links}`;
@@ -1198,7 +1307,8 @@ function videosHTML(p) {
       <button class="btn secondary" data-act="openReel" data-day="${lastDay}">▶ ${esc(dayLabel)}'s video</button>
       ${p.kind === 'week' ? `<button class="btn secondary" data-act="openStory" data-day="${p.start}">📖 Week story</button>` : ''}
     </div>
-    ${p.kind === 'year' ? '<p class="muted small">The year video shows the best day of each month. It gets better as the year fills up.</p>' : ''}
+    ${p.kind === 'year' ? `<button class="btn wrappedbtn" data-act="openWrapped" data-year="${I.parseKey(p.start).getFullYear()}">✨ Your ${I.parseKey(p.start).getFullYear()} Wrapped</button>
+    <p class="muted small">The year video shows the best day of each month. It gets better as the year fills up.</p>` : ''}
   </div>`;
 }
 
@@ -1321,6 +1431,14 @@ function renderSettings() {
           <button class="seg${weekStart() === 0 ? ' on' : ''}" data-act="setWeekStart" data-v="0" aria-pressed="${weekStart() === 0}">Sunday</button>
         </div>
       </div>
+      <div class="row">
+        <span>One more question</span>
+        <div class="segs inline" role="group" aria-label="Ask a follow-up question after an entry">
+          <button class="seg${followOn() ? ' on' : ''}" data-act="setFollow" data-v="1" aria-pressed="${followOn()}">On</button>
+          <button class="seg${!followOn() ? ' on' : ''}" data-act="setFollow" data-v="0" aria-pressed="${!followOn()}">Off</button>
+        </div>
+      </div>
+      <p class="muted small">After you save, Daily Voice may ask one short question about what you said (at most 3 a day, never the same one within a month). Skip any time.</p>
     </div>
 
     <div class="card">
@@ -1587,12 +1705,41 @@ document.addEventListener('click', (ev) => {
     case 'wrapNext':
       closeWrap();
       viewDate = todayKey();
-      wrapQ = { day: todayKey(), q: wrapQuestion(todayKey()) };
+      { const due = callbacksDue()[0]; followQ = null;
+        wrapQ = due ? Object.assign(callbackQ(due), { day: todayKey() }) : { day: todayKey(), q: wrapQuestion(todayKey()) }; }
       renderToday();
       window.scrollTo(0, 0);
       break;
     case 'wrapSkip':
+      if (wrapQ && wrapQ.cb) { closeCallback(wrapQ.cb, 'skipped'); saveMeta(); }
       finishWrap();
+      break;
+    case 'followSkip':
+      if (followQ && followQ.cb) { closeCallback(followQ.cb, 'skipped'); saveMeta(); }
+      followQ = null; renderToday();
+      break;
+    case 'cbTell': {
+      const c = callbacksDue().find(x => x.key === b.dataset.key);
+      if (c) { viewDate = todayKey(); followQ = callbackQ(c); renderToday(); window.scrollTo(0, 0); const d = $('#draft'); if (d) d.focus(); }
+      break;
+    }
+    case 'cbDrop':
+      closeCallback(b.dataset.key, 'dropped'); saveMeta(); renderToday();
+      break;
+    case 'openWrapped':
+      openWrapped(Number(b.dataset.year));
+      break;
+    case 'wrappedDismiss':
+      meta.wrappedSeen = Number(b.dataset.year); saveMeta(); renderToday();
+      break;
+    case 'wrappedVideo': {
+      const st = story;
+      closeStory();
+      if (st) openReel(st.start, window.Reel.planPeriod(entries, st.start, st.end, I, { kind: 'year', pins: meta.pins || {}, edits: meta.dayEdits || {} }));
+      break;
+    }
+    case 'setFollow':
+      meta.followUps = b.dataset.v === '1'; if (!followOn()) followQ = null; saveMeta(); renderSettings();
       break;
     case 'openStory':
       openStory(b.dataset.day);
@@ -1669,8 +1816,8 @@ document.addEventListener('click', (ev) => {
       break;
     case 'doWipe':
       entries = [];
-      delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen;
-      wrapQ = null;
+      delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen; delete meta.asked; delete meta.callbacks; delete meta.wrappedSeen;
+      wrapQ = null; followQ = null;
       saveMeta();
       saveEntries();
       setDraft('');
@@ -1714,6 +1861,7 @@ function checkNewDay() {
     if (viewDate === lastToday) viewDate = t;
     // A wrap-up left open last night belongs to that day; don't carry it into the new one.
     if (wrapQ && wrapQ.day !== t) wrapQ = null;
+    if (followQ && followQ.day !== t) followQ = null;
     closeWrap();
     lastToday = t;
     needsRender = true;
@@ -1863,6 +2011,57 @@ function openStory(anchor) {
   box.setAttribute('aria-label', 'Your week story');
   document.body.appendChild(box);
   story = { box, slides: storySlides(p, loopStats(p)), i: 0, start: p.start, end: p.end };
+  box.addEventListener('click', (ev) => {
+    if (ev.target.closest('button')) return;
+    const r = box.querySelector('.reel-box').getBoundingClientRect();
+    if (ev.target.closest('.reel-box')) storyGo(ev.clientX > r.left + r.width / 3 ? 1 : -1);
+  });
+  renderStory();
+}
+// ---------- Year Wrapped (K1) ----------
+function wrappedSlides(w) {
+  const p = w.p;
+  const mName = (m) => new Date(2000, m, 1).toLocaleDateString(undefined, { month: 'long' });
+  const fmt = (k) => I.parseKey(k).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+  const slides = [];
+  slides.push(`<div class="slide title wrapped"><p class="eyebrow">Daily Voice</p><h2>Your ${w.year} Wrapped</h2>
+    <p class="big">${w.daysLogged} day${w.daysLogged === 1 ? '' : 's'} in your own words</p>
+    <p class="muted small">Tap the right side to go on.</p></div>`);
+  slides.push(`<div class="slide"><p class="eyebrow">By the numbers</p>
+    <ul class="bignums"><li><b>${p.entries}</b> updates</li><li><b>${w.words.toLocaleString()}</b> words said</li>
+    <li><b>${w.things}</b> things done</li><li><b>${w.longestRun}</b> day${w.longestRun === 1 ? '' : 's'} in a row, your longest run</li></ul></div>`);
+  slides.push(`<div class="slide wrapped"><p class="eyebrow">You were…</p><h2>${esc(w.persona.name)}</h2><p>${esc(w.persona.line)}</p></div>`);
+  if (p.themes.length) slides.push(`<div class="slide"><p class="eyebrow">Where your year went</p><ol class="top3">${p.themes.map(t => `<li><b>${t.emoji} ${esc(t.name)}</b> <span class="muted small">${t.days} day${t.days === 1 ? '' : 's'}</span></li>`).join('')}</ol></div>`);
+  const tm = w.themeByMonth.filter(x => x.top);
+  if (tm.length > 1) slides.push(`<div class="slide"><p class="eyebrow">Month by month</p><ul class="habits">${tm.map(x => `<li><b>${esc(mName(x.month))}</b> ${x.top.emoji} ${esc(x.top.name.toLowerCase())}</li>`).join('')}</ul></div>`);
+  slides.push(`<div class="slide"><p class="eyebrow">Your year in moods</p><div class="mgrid year">${p.byMonth.map(m => moodTile(new Date(2000, m.month, 1).toLocaleDateString(undefined, { month: 'short' }), m.mood, m.days ? `${m.days} d` : '', null)).join('')}</div>${MOOD_LEGEND}
+    ${w.happiest ? `<p>Happiest month: <b>${esc(mName(w.happiest.month))}</b> ${MOOD_EMOJI[Math.round(w.happiest.mood)]}</p>` : ''}</div>`);
+  if (p.best) {
+    const bd = digestFor(p.best.day);
+    slides.push(`<div class="slide"><p class="eyebrow">Best day</p><h2>${MOOD_EMOJI[Math.round(p.best.mood.avg)]} ${esc(fmt(p.best.day))}</h2>
+      <p>${esc(bd.top3.length ? bd.top3.map(t => t.text).join(', ') : bd.summary)}</p></div>`);
+  }
+  if (w.quotes.length) slides.push(`<div class="slide"><p class="eyebrow">In your words</p>${w.quotes.slice(-6).map(q => `<blockquote class="quote">“${esc(q.text)}”<cite>${esc(mName(q.month))}</cite></blockquote>`).join('')}</div>`);
+  if (w.first && w.last && w.first.id !== w.last.id) slides.push(`<div class="slide"><p class="eyebrow">First and latest</p>
+    <p class="small muted">${esc(fmt(entryDay(w.first)))}</p><blockquote class="quote">“${esc(w.first.text.length > 160 ? w.first.text.slice(0, 157) + '…' : w.first.text)}”</blockquote>
+    <p class="small muted">${esc(fmt(entryDay(w.last)))}</p><blockquote class="quote">“${esc(w.last.text.length > 160 ? w.last.text.slice(0, 157) + '…' : w.last.text)}”</blockquote></div>`);
+  slides.push(`<div class="slide title"><p class="eyebrow">The end</p><h2>Watch your year</h2>
+    <p class="muted">A stick-figure video with the best day of each month.</p>
+    <button class="btn" data-act="wrappedVideo">🎬 Year video</button></div>`);
+  return slides;
+}
+function openWrapped(year) {
+  const w = I.yearWrapped(entries, `${year}-06-01`, { weekStart: weekStart(), pins: meta.pins || {}, edits: meta.dayEdits || {} });
+  if (!w) { toast(`No entries in ${year}.`); return; }
+  if (voice.want) stopListening();
+  closeStory();
+  meta.wrappedSeen = year; saveMeta();
+  const box = document.createElement('div');
+  box.className = 'reel-overlay';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', `Your ${year} Wrapped`);
+  document.body.appendChild(box);
+  story = { box, slides: wrappedSlides(w), i: 0, start: w.p.start, end: w.p.end, kind: 'year' };
   box.addEventListener('click', (ev) => {
     if (ev.target.closest('button')) return;
     const r = box.querySelector('.reel-box').getBoundingClientRect();
