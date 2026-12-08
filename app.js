@@ -278,13 +278,22 @@ function keepMisfiled() {
   render();
 }
 
-function streak() {
-  const days = new Set(entries.map(entryDay));
-  let k = todayKey();
-  if (!days.has(k)) k = addDays(k, -1); // today isn't over yet
-  let n = 0;
-  while (days.has(k)) { n++; k = addDays(k, -1); }
-  return n;
+// Forgiving streak (K6): days logged this month, and a run where one missed day a week is a rest day.
+function rhythmNow() { return I.rhythm([...new Set(entries.map(entryDay))], todayKey(), weekStart()); }
+const monthName = (k) => parseKey(k).toLocaleDateString(undefined, { month: 'long' });
+function rhythmLineHTML() {
+  const r = rhythmNow();
+  if (r.monthDays < 2 && r.run < 2) return '';
+  const bits = [`<b>${r.monthDays}</b> day${r.monthDays === 1 ? '' : 's'} logged in ${esc(monthName(todayKey()))}`];
+  if (r.run >= 2) bits.push(`${r.run}-day run${r.rests ? ', rest days included' : ''}`);
+  return `<p class="small muted rhythm" data-rest="${r.restLeft ? 1 : 0}">📅 ${bits.join(' · ')}${r.run >= 2 && r.restLeft ? '. One rest day a week is fine.' : ''}</p>`;
+}
+function welcomeBackHTML(k, list) {
+  if (k !== todayKey() || list.length) return '';
+  const r = rhythmNow();
+  if (!r.welcomeBack) return '';
+  return `<div class="card welcome"><p>👋 <b>Welcome back.</b> Good to hear from you.</p>
+    <p class="small muted">No catching up needed. Just tap the mic and say how today is going.</p></div>`;
 }
 
 // ---------- Voice ----------
@@ -1320,9 +1329,11 @@ function renderToday() {
       </div>
     </div>
 
+    ${welcomeBackHTML(k, list)}
     ${intentCardHTML(k)}
     ${misfiledCardHTML(k)}
     ${storyBannerHTML(k)}
+    ${liftCardHTML(k, list)}
     ${wrapCardHTML(k, list)}
     ${dayCardHTML(k, list)}
     ${callbacksCardHTML(k)}
@@ -1342,6 +1353,7 @@ function renderToday() {
         : `<p class="muted empty center">${k === t ? 'Nothing yet today. Tap the mic and say how it\'s going.' : 'No entries on this day.'}</p>`}
       ${k !== t ? '<div class="row end"><button class="btn link" data-act="goToday">Back to today</button></div>' : ''}
     </div>
+    ${k === t ? rhythmLineHTML() : ''}
     ${k === t ? backupStatusHTML() : ''}`;
   updateDraftButtons();
 }
@@ -1349,16 +1361,19 @@ function renderToday() {
 function renderHistory() {
   $('#title').textContent = 'History';
   const totalDays = new Set(entries.map(entryDay)).size;
+  const r = rhythmNow();
   const opt = (v, label, cur) => `<option value="${esc(v)}"${String(cur) === String(v) ? ' selected' : ''}>${esc(label)}</option>`;
 
   app.innerHTML = `
     ${backupBanner()}
     <div class="card">
-      <div class="stats">
+      <div class="stats four">
         <div class="stat"><div class="v">${entries.length}</div><div class="k">entries</div></div>
         <div class="stat"><div class="v">${totalDays}</div><div class="k">days journaled</div></div>
-        <div class="stat"><div class="v">${streak()}</div><div class="k">day streak</div></div>
+        <div class="stat"><div class="v">${r.monthDays}</div><div class="k">days in ${esc(monthName(todayKey()))}</div></div>
+        <div class="stat"><div class="v">${r.run}</div><div class="k">day run</div></div>
       </div>
+      <p class="muted small">The run allows one rest day a week, so a missed day doesn't reset it.</p>
     </div>
     ${askCardHTML()}
     <div class="card">
@@ -1487,7 +1502,13 @@ function moodView(p) {
   } else {
     grid = `<div class="mgrid year">${p.byMonth.map(m => moodTile(new Date(2000, m.month, 1).toLocaleDateString(undefined, { month: 'short' }), m.mood, m.days ? `${m.days} day${m.days === 1 ? '' : 's'}` : '', null)).join('')}</div>`;
   }
-  const L = p.links || { lifts: [], weighs: [] };
+  const L0 = p.links || { lifts: [], weighs: [] };
+  const L = { lifts: L0.lifts.slice(), weighs: L0.weighs.slice() };
+  const S = p.sleep;
+  if (S && S.sure && Math.abs(S.diff) >= 0.35) {
+    const row = { emoji: '😴', name: 'A poor night\'s sleep', sure: true, mood: S.poor.mood, other: S.other.mood, daysWith: S.poor.n, daysWithout: S.other.n, days: S.poor.days };
+    (S.diff < 0 ? L.weighs : L.lifts).unshift(row);
+  }
   const fmtD = (k) => I.parseKey(k).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
   const linkLine = (t) => `<li>${t.emoji} <b>${esc(t.name)}</b>
     <span class="muted small">${t.sure
@@ -1704,9 +1725,75 @@ function loopsStatHTML(p) {
   </div>`;
 }
 
+// ---------- Lift ideas on rough days (K13) ----------
+// On a low evening, one line from your own past: what came before a better next day.
+function liftCardHTML(k, list) {
+  if (k !== todayKey() || !list.length || new Date().getHours() < 17 || meta.liftSeen === k) return '';
+  const d = digestFor(k, list);
+  if (!d || d.mood.avg > -0.5) return '';
+  const L = I.liftIdeas(entries, k);
+  if (!L.line) return '';
+  const fmtD = (x) => I.parseKey(x).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  return `<div class="card liftcard"><div class="row between"><p class="small muted">🌱 A tougher day. That's okay.</p>
+      <button class="btn link" data-act="liftDismiss" data-day="${k}" aria-label="Hide for today">✕</button></div>
+    <p>${esc(L.line)}</p>
+    <details class="seedays"><summary class="small">See those days</summary><span class="chips">${L.days.map(x => `<button class="chip" data-act="openDay" data-day="${x}">${esc(fmtD(x))}</button>`).join('')}</span></details>
+    <p class="muted small">From your own entries. A pattern, not a promise.</p></div>`;
+}
+
+// ---------- Best day of the week (K12) ----------
+function weekdayHTML(p) {
+  // A week is too short to see a weekday pattern, so week and month look back 12 weeks; a year uses the year.
+  const start = p.kind === 'year' ? p.start : addDays(p.end, -83);
+  const list = entries.filter(e => { const k = entryDay(e); return k >= start && k <= p.end; });
+  const w = I.weekdayMoods(I.dayMoods(list));
+  if (!w.days) return '';
+  const order = [0, 1, 2, 3, 4, 5, 6].map(i => (i + weekStart()) % 7);
+  const bars = order.map(dow => {
+    const b = w.bars[dow];
+    const h = b.avg == null ? 0 : Math.round(12 + 88 * (b.avg + 2) / 4);
+    const cls = b.avg == null ? 'empty' : moodClass(b.avg);
+    const lbl = `${b.name}: ${b.avg == null ? 'no days yet' : `${I.moodLabel(b.avg)}, ${b.n} day${b.n === 1 ? '' : 's'}`}`;
+    return `<div class="wdb${w.best && w.best.dow === dow ? ' best' : ''}" role="img" aria-label="${esc(lbl)}">
+      <span class="wdv"><span class="wdf ${cls}" style="height:${h}%"></span></span>
+      <span class="wdl">${esc(b.name.slice(0, 3))}</span><span class="wdn">${b.avg == null ? '·' : MOOD_EMOJI[Math.round(b.avg)]}</span></div>`;
+  }).join('');
+  const span = p.kind === 'year' ? `this year` : 'the last 12 weeks';
+  return `<div class="card weekdays"><h2>Best day of the week</h2>
+    <p class="moodhead">${w.need ? `Log ${w.need} more day${w.need === 1 ? '' : 's'} to see which weekday tends to be your best.` : esc(w.line)}</p>
+    <div class="wdbars">${bars}</div>
+    <p class="muted small">Average mood by weekday over ${span} (${w.days} day${w.days === 1 ? '' : 's'}).${w.steady ? ` Day to day, your mood had ${w.steady === 'steady' ? 'been fairly steady' : w.steady === 'big swings' ? 'some big swings' : 'some ups and downs'}.` : ''}</p></div>`;
+}
+
+// ---------- Sleep as a factor (K14) ----------
+function sleepFor(p) {
+  return I.sleepMood(entries.filter(e => { const k = entryDay(e); return k >= p.start && k <= p.end; }));
+}
+function sleepHTML(p, S) {
+  if (!S.mentions) return '';
+  const lbl = (m) => esc(I.moodLabel(m).toLowerCase());
+  const fmtD = (k) => I.parseKey(k).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const counts = [];
+  if (S.poor.n) counts.push(`${S.poor.n} poor night${S.poor.n === 1 ? '' : 's'}`);
+  if (S.good.n) counts.push(`${S.good.n} good`);
+  let lead = `You talked about sleep on <b>${S.mentions}</b> day${S.mentions === 1 ? '' : 's'} this ${p.kind}${counts.length ? ` (${counts.join(', ')})` : ''}.`;
+  if (S.avgHours != null && S.hoursN >= 2) lead += ` About ${S.avgHours} hours a night when you said.`;
+  let link = '';
+  if (S.poor.n && S.other.n) {
+    const a = lbl(S.poor.mood), b = lbl(S.other.mood);
+    link = S.sure
+      ? `After a poor night, your days were mostly <b>${a}</b>; other days <b>${b}</b> (${S.poor.n} vs ${S.other.n} days).`
+      : `Early hint: after a poor night your day was mostly ${a}, other days ${b}. Needs 3+ poor nights to call it a pattern.`;
+  }
+  return `<div class="card sleepcard"><h2>😴 Sleep and mood</h2><p>${lead}</p>${link ? `<p class="small">${link}</p>` : ''}
+    ${S.poor.n ? `<details class="seedays"><summary class="small">See the poor nights</summary><span class="chips">${S.poor.days.map(k => `<button class="chip" data-act="openDay" data-day="${k}">${esc(fmtD(k))}</button>`).join('')}</span></details>` : ''}
+    <p class="muted small">From things like “slept badly” or “8 hours of sleep”. The sleep words themselves are left out of the mood here. A pattern, not a cause.</p></div>`;
+}
+
 function renderInsights() {
   $('#title').textContent = 'Insights';
   const p = I.periodDigest(entries, insightsKind, insightsAnchor, { weekStart: weekStart(), pins: meta.pins || {}, edits: meta.dayEdits || {} });
+  p.sleep = sleepFor(p);
   const atEnd = p.end >= todayKey();
   const seg = (k, label) => `<button class="seg${insightsKind === k ? ' on' : ''}" data-act="insKind" data-kind="${k}" aria-pressed="${insightsKind === k}">${label}</button>`;
   app.innerHTML = `
@@ -1730,6 +1817,8 @@ function renderInsights() {
     ${themesHTML(p)}
     ${peopleCardHTML(p)}
     <div class="card"><h2>Your mood</h2>${moodView(p)}</div>
+    ${weekdayHTML(p)}
+    ${sleepHTML(p, p.sleep)}
     ${loopsStatHTML(p)}
     <div class="card"><h2>Topics you mentioned</h2><p class="muted small">How many updates touched each topic.</p>${tagBars(p)}</div>
     <div class="card"><h2>Habits</h2>${habitsHTML(p) || '<p class="muted small">Nothing regular yet.</p>'}</div>
@@ -1793,6 +1882,14 @@ function renderSettings() {
         </div>
       </div>
       <p class="muted small">Before noon, Today asks for one thing you want to get to. The evening wrap-up asks if it happened.</p>
+      <div class="row">
+        <span>Open ready to talk</span>
+        <div class="segs inline" role="group" aria-label="Open on Today, ready to talk">
+          <button class="seg${quickOpen() ? ' on' : ''}" data-act="setQuickOpen" data-v="1" aria-pressed="${quickOpen()}">On</button>
+          <button class="seg${!quickOpen() ? ' on' : ''}" data-act="setQuickOpen" data-v="0" aria-pressed="${!quickOpen()}">Off</button>
+        </div>
+      </div>
+      <p class="muted small">When you come back after 10 minutes or more, Daily Voice opens on Today with the mic at the top. A Shortcut, Back Tap or the Action button can open it in one tap: see the guide in the README.</p>
     </div>
 
     <div class="card">
@@ -2123,6 +2220,12 @@ document.addEventListener('click', (ev) => {
     case 'openStory':
       openStory(b.dataset.day);
       break;
+    case 'liftDismiss':
+      meta.liftSeen = b.dataset.day; saveMeta(); renderToday();
+      break;
+    case 'setQuickOpen':
+      meta.quickOpen = b.dataset.v === '1'; saveMeta(); renderSettings();
+      break;
     case 'storyDismiss':
       meta.storySeen = b.dataset.day; saveMeta(); renderToday();
       break;
@@ -2229,7 +2332,7 @@ document.addEventListener('click', (ev) => {
       break;
     case 'doWipe':
       entries = [];
-      delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen; delete meta.asked; delete meta.callbacks; delete meta.wrappedSeen;
+      delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen; delete meta.liftSeen; delete meta.asked; delete meta.callbacks; delete meta.wrappedSeen;
       delete meta.intents; delete meta.intentSkip; delete meta.people; delete meta.peopleNo;
       wrapQ = null; followQ = null;
       saveMeta();
@@ -2312,9 +2415,24 @@ function backToToday() {
   if (viewDate !== t && !editingId && !dayEditing && !voice.want && !draftText().trim()) { viewDate = t; needsRender = true; }
   checkNewDay();
 }
+// Quick capture (F4): after 10+ minutes away, come back to Today, ready to talk.
+const quickOpen = () => meta.quickOpen !== false;
+let hiddenAt = 0;
+function quickCapture(focus) {
+  if (!booted || !idleForReload()) return false;
+  viewDate = todayKey();
+  if (currentTab !== 'today') setTab('today'); else renderToday();
+  window.scrollTo(0, 0);
+  if (focus) { const d = $('#draft'); if (d) d.focus({ preventScroll: true }); }
+  return true;
+}
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (voice.want) stopListening(); }
-  else { backToToday(); checkForUpdate(); }
+  if (document.hidden) { hiddenAt = Date.now(); if (voice.want) stopListening(); }
+  else {
+    if (hiddenAt && quickOpen() && Date.now() - hiddenAt >= 10 * 60000 && currentTab !== 'today') quickCapture(false);
+    hiddenAt = 0;
+    backToToday(); checkForUpdate();
+  }
 });
 window.addEventListener('pageshow', backToToday);
 setInterval(checkNewDay, 60000);
@@ -2698,6 +2816,11 @@ loadJournal().then(() => {
   lastFinal = isFinal(lastToday);
   viewDate = todayKey();
   setTab('today');
+  // Quick capture link (F4): ?new=1 (or #new) opens straight to the text box.
+  if (/[?&]new(=|&|$)/.test(location.search) || location.hash === '#new') {
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+    quickCapture(true);
+  }
   updatedToast();
   setTimeout(checkForUpdate, 1500);
   askPersist();

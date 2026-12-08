@@ -450,3 +450,19 @@ ul.plain li { margin: 2px 0; }
 .intentline.done { opacity: .85; }
 .intentask { border: 1px dashed var(--line); border-radius: 12px; padding: 8px 10px; }
 .intentask p { margin: 2px 0; }
+
+/* Forgiving streak (K6), lift ideas (K13), best day of the week (K12), sleep (K14) */
+.stats.four { grid-template-columns: repeat(2, 1fr); }
+.rhythm { text-align: center; margin: 6px 4px 0; }
+.card.welcome p { margin: 0 0 4px; }
+.liftcard p { margin: 4px 0; }
+.liftcard .row p { margin: 0; }
+.wdbars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 10px 0 6px; align-items: end; }
+.wdb { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.wdv { display: flex; align-items: flex-end; width: 100%; max-width: 30px; height: 84px; background: var(--brand-soft); border-radius: 8px; overflow: hidden; }
+.wdf { display: block; width: 100%; border-radius: 8px 8px 0 0; }
+.wdf.mn2 { background: var(--m-n2); } .wdf.mn1 { background: var(--m-n1); } .wdf.m0 { background: var(--m-0); }
+.wdf.m1 { background: var(--m-1); } .wdf.m2 { background: var(--m-2); } .wdf.empty { height: 0 !important; }
+.wdl { font-size: .74rem; color: var(--muted); }
+.wdb.best .wdl { color: var(--text); font-weight: 700; }
+.wdn { font-size: .9rem; line-height: 1; }
