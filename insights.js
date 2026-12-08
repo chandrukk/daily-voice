@@ -891,7 +891,183 @@
       `## ${fmtDay(d.day)}\n${d.summary}\nTags: ${d.tags.map(t => t.tag).join(', ')}. Mood: ${moodLabel(d.mood.avg)}.`)).join('\n');
   }
 
-  const api = { words, stem, clauses, capFirst, isDup, trimTail, ROUTINE, IMPORTANT, KID_RE, MONTHS, WEEKDAYS, dayOf, yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+
+  // ---------- Forgiving streak (K6) ----------
+  // A run of days where one missed day a week is a rest day, not a break. Today only counts once you log;
+  // an empty today never breaks the run. Also counts days logged this month and spots a gap ("Welcome back").
+  function rhythm(dayList, today, weekStart) {
+    const days = new Set(dayList);
+    const ws = weekStart === 0 ? 0 : 1;
+    const weekOf = (k) => periodRange('week', k, ws).start;
+    let k = days.has(today) ? today : addDays(today, -1);
+    let run = 0, rests = 0, pending = null;
+    const restWeeks = new Set();
+    for (let i = 0; i < 4000; i++) {
+      if (days.has(k)) { run++; if (pending) { rests++; restWeeks.add(pending); pending = null; } }
+      else {
+        const w = weekOf(k);
+        if (pending || restWeeks.has(w)) break; // two missed days in a row, or a second one in the same week
+        pending = w;
+      }
+      k = addDays(k, -1);
+    }
+    const monthStart = today.slice(0, 8) + '01';
+    let monthDays = 0;
+    days.forEach(d => { if (d >= monthStart && d <= today) monthDays++; });
+    const before = [...days].filter(d => d < today).sort();
+    const last = before.length ? before[before.length - 1] : null;
+    const away = last ? Math.round((parseKey(today) - parseKey(last)) / 864e5) - 1 : 0; // whole days missed
+    // Rest day still free this week?
+    const restLeft = !restWeeks.has(weekOf(today)) && !(pending === weekOf(today));
+    return { run, rests, restLeft, monthDays, monthLength: parseKey(today).getDate(), last, away,
+      welcomeBack: !!last && away >= 2 };
+  }
+
+  // Average mood per logged day, from each entry's mood.
+  function dayMoods(list, opt) {
+    const by = {};
+    const score = opt && opt.noSleep ? (e) => moodWithoutSleep(e) : (e) => analyze(e).mood;
+    list.forEach(e => { (by[dayOf(e)] = by[dayOf(e)] || []).push(score(e)); });
+    const out = {};
+    Object.keys(by).forEach(k => { const v = by[k].filter(x => x != null); if (v.length) out[k] = v.reduce((t, x) => t + x, 0) / v.length; });
+    return out;
+  }
+
+  // ---------- Best day of the week (K12) ----------
+  // dayMood = { 'YYYY-MM-DD': avg }. 7 bars (0 = Sunday), and a plain line once there is enough data:
+  // 10+ days, 4+ weekdays seen, the best weekday seen 2+ times and clearly above your usual mood.
+  const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  function weekdayMoods(dayMood) {
+    const keys = Object.keys(dayMood);
+    const bars = DAY_NAMES.map((name, dow) => ({ dow, name, n: 0, avg: null, sum: 0 }));
+    keys.forEach(k => { const b = bars[parseKey(k).getDay()]; b.n++; b.sum += dayMood[k]; });
+    bars.forEach(b => { b.avg = b.n ? b.sum / b.n : null; delete b.sum; });
+    const all = keys.length ? keys.reduce((t, k) => t + dayMood[k], 0) / keys.length : null;
+    const seen = bars.filter(b => b.n >= 2);
+    let best = null, worst = null, line = '';
+    const need = Math.max(0, 10 - keys.length);
+    if (!need && bars.filter(b => b.n).length >= 4 && seen.length >= 2) {
+      // Only call out a weekday that clearly stands apart from a typical weekday (the median).
+      const sorted = seen.slice().sort((a, b) => b.avg - a.avg || b.n - a.n);
+      const mids = sorted.map(b => b.avg);
+      const mid = mids.length % 2 ? mids[(mids.length - 1) / 2] : (mids[mids.length / 2 - 1] + mids[mids.length / 2]) / 2;
+      if (sorted[0].avg - mid >= 0.4 && sorted[0].avg - all >= 0.25) best = sorted[0];
+      if (mid - sorted[sorted.length - 1].avg >= 0.4 && all - sorted[sorted.length - 1].avg >= 0.25) worst = sorted[sorted.length - 1];
+      if (best && worst && best.dow === worst.dow) worst = null;
+    }
+    if (best && worst) line = `Your best days are usually ${best.name}s, and the toughest ${worst.name}s.`;
+    else if (best) line = `Your best days are usually ${best.name}s.`;
+    else if (worst) line = `Your toughest days are usually ${worst.name}s.`;
+    if (!line && !need) line = 'No weekday stands out yet. Your mood is about the same across the week.';
+    // Steadiness: how much your mood moves from day to day (spread of day moods).
+    let steady = null;
+    if (keys.length >= 7) {
+      const sd = Math.sqrt(keys.reduce((t, k) => t + Math.pow(dayMood[k] - all, 2), 0) / keys.length);
+      steady = sd < 0.5 ? 'steady' : sd < 1 ? 'some ups and downs' : 'big swings';
+    }
+    return { bars, all, best, worst, line, need, days: keys.length, steady };
+  }
+
+  // ---------- Sleep words (K14) ----------
+  // Finds what you said about last night's sleep. Words win over hours ("slept well, 6 hours" is good).
+  const NUMW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+  const SLEEP_POOR = /\b(slept (so |really |very |pretty )?(badly|poorly|terribly|awful(ly)?|bad|horribly|little|lightly)|(not|haven't|hadn't|didn't|did not|couldn't|could not|can't|cannot|barely|hardly|never|wasn't able to|unable to) (get to )?(sleep|slept|fall asleep)|(bad|poor|terrible|awful|rough|restless|sleepless|broken|horrible|short) (night'?s? sleep|nights?|sleep)|tossed and turned|insomnia|no sleep|woke up (at [0-9]\w*|in the middle of the night|several times|a lot|multiple times|so many times|tired)|kept waking( up)?|up all night|(short|low) on sleep|sleep[- ]deprived|lack of sleep|not enough sleep|need(ed)? more sleep|didn't get (much|enough) sleep)\b/i;
+  const SLEEP_GOOD = /\b(slept (so |really |very |pretty )?(well|great|good|amazing(ly)?|soundly|deeply|in|like a (baby|log|rock))|(good|great|full|solid|restful|long|deep|decent|lovely|amazing) (night'?s? sleep|night of sleep|sleep)|well[- ]rested|woke up (refreshed|rested|feeling (great|good|fresh|rested))|caught up on sleep|got (a lot of|plenty of|enough) sleep)\b/i;
+  const SLEEP_HOURS = /\b(\d{1,2}(?:\.\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)( and a half)?\s*(?:hours?|hrs?)\s*(?:of\s+)?(?:sleep|shut-?eye)\b|\bslept\s+(?:for\s+)?(?:only\s+|just\s+|about\s+|around\s+|like\s+|maybe\s+)?(\d{1,2}(?:\.\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)( and a half)?\s*(?:hours?|hrs?)\b/i;
+  function sleepOf(text) {
+    const t = String(text || '');
+    const m = t.match(SLEEP_HOURS);
+    let hours = null;
+    if (m) {
+      const raw = (m[1] || m[3]).toLowerCase();
+      hours = (NUMW[raw] || parseFloat(raw)) + ((m[2] || m[4]) ? 0.5 : 0);
+      if (!(hours > 0 && hours <= 14)) hours = null;
+    }
+    let q = null;
+    if (SLEEP_POOR.test(t)) q = 'poor';
+    else if (SLEEP_GOOD.test(t)) q = 'good';
+    else if (hours != null) q = hours < 6 ? 'poor' : hours >= 7 ? 'good' : 'ok';
+    if (!q) return null;
+    return { q, hours };
+  }
+  // Mood of an entry with its sleep words left out, so "slept badly" doesn't count twice.
+  function moodWithoutSleep(e) {
+    if (e && typeof e.mood === 'number') return e.mood;
+    const parts = clauses(String((e && e.text) || '')).filter(c => !sleepOf(c));
+    if (!parts.length) return null;
+    return moodScore(parts.join('. '));
+  }
+  // Sleep and mood over a list of entries: days after a poor night vs the other days.
+  function sleepMood(list) {
+    const nights = {};
+    list.slice().sort((a, b) => a.ts.localeCompare(b.ts)).forEach(e => {
+      const s = sleepOf(e.text);
+      if (!s) return;
+      const k = dayOf(e);
+      const cur = nights[k];
+      // The first thing you said about sleep that day wins, except a "poor" always beats an hours guess.
+      if (!cur || (s.q === 'poor' && cur.q !== 'poor' && cur.fromHours)) nights[k] = { q: s.q, hours: s.hours, fromHours: !SLEEP_POOR.test(e.text) && !SLEEP_GOOD.test(e.text) };
+      else if (cur.hours == null && s.hours != null) cur.hours = s.hours;
+    });
+    const mood = dayMoods(list, { noSleep: true });
+    const keys = Object.keys(mood);
+    const avg = (ks) => ks.length ? ks.reduce((t, k) => t + mood[k], 0) / ks.length : null;
+    const poor = keys.filter(k => nights[k] && nights[k].q === 'poor');
+    const good = keys.filter(k => nights[k] && nights[k].q === 'good');
+    const others = keys.filter(k => !(nights[k] && nights[k].q === 'poor'));
+    const hrs = Object.values(nights).map(n => n.hours).filter(h => h != null);
+    return {
+      mentions: Object.keys(nights).length,
+      poor: { n: poor.length, mood: avg(poor), days: poor.sort() },
+      good: { n: good.length, mood: avg(good), days: good.sort() },
+      other: { n: others.length, mood: avg(others) },
+      avgHours: hrs.length ? Math.round(hrs.reduce((t, h) => t + h, 0) / hrs.length * 2) / 2 : null,
+      hoursN: hrs.length,
+      sure: poor.length >= 3 && others.length >= 3,
+      diff: poor.length && others.length ? avg(poor) - avg(others) : null,
+      nights
+    };
+  }
+
+  // ---------- Lift ideas on rough days (K13) ----------
+  // From your own past: on low days that were followed by a better next day, what had you done that day?
+  // Only things that came up on 2+ of those days, and more often than on low days that stayed low.
+  const LIFTS = [
+    { id: 'walk', label: 'a walk', re: /\b(walk(ed|ing|s)?|hik(e|ed|ing)|stroll(ed)?)\b/i },
+    { id: 'exercise', label: 'some exercise', re: /\b(gym|work ?out|workout|worked out|yoga|run|ran|running|jog(ged|ging)?|swim(ming)?|swam|bike ride|biked|biking|cycl(ed|ing)|exercis\w*|pilates|tennis|pickleball|cricket|badminton|soccer|basketball|stretch(ed|ing))\b/i },
+    { id: 'family', label: 'time with family', re: /\b(kids?|son|daughter|wife|husband|family|mom|mum|dad|mother|father|parents|brother|sister|children|spouse|partner)\b/i },
+    { id: 'friends', label: 'time with friends', re: /\b(friends?|met up|hung out|hang(ing)? out|caught up|catch(ing)? up|called \w+|phone call with)\b/i },
+    { id: 'outside', label: 'time outside', re: /\b(outside|outdoors|park|garden(ing)?|beach|fresh air|sunshine|nature|lake)\b/i },
+    { id: 'rest', label: 'an early night or a rest', re: /\b(early night|(went|go|going) to (bed|sleep) early|slept early|nap(ped)?|rested|relax(ed|ing)?|took it easy)\b/i },
+    { id: 'music', label: 'music', re: /\b(music|songs?|sang|singing|guitar|piano|playlist|concert)\b/i },
+    { id: 'reading', label: 'reading', re: /\b(read (a|my|the)|reading|book)\b/i },
+    { id: 'cooking', label: 'cooking something', re: /\b(cook(ed|ing)?|bak(ed|ing))\b/i },
+    { id: 'calm', label: 'prayer or meditation', re: /\b(pray(ed|er|ing)?|meditat\w*|breathing|temple|church|mosque)\b/i }
+  ];
+  const isLow = (m) => m != null && m <= -0.5;
+  function liftIdeas(list, today) {
+    const past = list.filter(e => dayOf(e) < today);
+    const mood = dayMoods(past);
+    const textOf = {};
+    past.forEach(e => { textOf[dayOf(e)] = (textOf[dayOf(e)] || '') + ' ' + e.text; });
+    const lows = Object.keys(mood).filter(k => isLow(mood[k]) && mood[addDays(k, 1)] != null).sort();
+    const up = lows.filter(k => mood[addDays(k, 1)] >= Math.max(0, mood[k] + 0.75));
+    const stay = lows.filter(k => !up.includes(k));
+    const ideas = LIFTS.map(l => {
+      const u = up.filter(k => l.re.test(textOf[k]));
+      const s = stay.filter(k => l.re.test(textOf[k]));
+      return { id: l.id, label: l.label, n: u.length, of: up.length, days: u, rate: up.length ? u.length / up.length : 0, other: stay.length ? s.length / stay.length : 0 };
+    }).filter(x => x.n >= 2 && x.rate > x.other).sort((a, b) => b.n - a.n || b.rate - a.rate).slice(0, 2);
+    let line = '';
+    if (ideas.length) {
+      const days = [...new Set(ideas.flatMap(x => x.days))];
+      line = `On past low days, ${listJoin(ideas.map(x => x.label)).replace(/ and /, ' or ')} came before a better next day (${days.length} of ${up.length} times).`;
+      ideas.allDays = days.sort();
+    }
+    return { ideas, line, lows: lows.length, rebounds: up.length, days: ideas.allDays || [] };
+  }
+
+  const api = { rhythm, dayMoods, weekdayMoods, sleepOf, moodWithoutSleep, sleepMood, liftIdeas, LIFTS, DAY_NAMES, words, stem, clauses, capFirst, isDup, trimTail, ROUTINE, IMPORTANT, KID_RE, MONTHS, WEEKDAYS, dayOf, yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
     periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Insights = api;

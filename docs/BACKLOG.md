@@ -8,6 +8,8 @@ _Last updated 7 Dec 2026 (next batch built)._
 
 **7 Dec 2026, next batch:** after trying the app that morning, Chandru approved the next five significant items plus one add-on, all on the phone with no AI: **F2** bigger storage (IndexedDB), **K8** Ask your journal (also covers E1), **K7** People, **K10** Theme threads, **K11** Morning intention, and **sharing Year Wrapped as a picture**. All **built** in one PR, with a full QA pass (see "How the next batch was built" under Epic K). Still pending: K6, K9, K12, K13, K14, F4. Parked: K15 / Epic C (anything that sends text off the phone).
 
+**8 Dec 2026, everyday extras:** Chandru approved the next five, all on the phone with no AI: **F4** quick capture, **K6** forgiving streak, **K12** best day of the week, **K13** lift ideas on rough days and **K14** sleep as a factor. All **built** in one PR with a QA pass (see "How the everyday extras were built" under Epic K). The optional Face ID lock (**K9**) was offered and stays **pending** until Chandru decides.
+
 **How to read status:** ✅ built · ⏳ pending (not started) · 🟡 partly built.
 
 ## 1. Where we are
@@ -328,7 +330,7 @@ From Chandru's feedback after a week of daily entries: "the mood graph, I don't 
 - New month video (up to 10 best days, about 50 s) and year video (best day of each month, about 60 s).
 - Today: a big "🎬 Watch your day video" button at the top of the day card. History: a "🎬 Video" link on every day.
 
-### Epic K: Ideas from the best apps on the market (K1 to K5, K7, K8, K10 and K11 built, the rest pending)
+### Epic K: Ideas from the best apps on the market (K1 to K8 and K10 to K14 built; K9 pending, K15 parked)
 
 Two expert reviews (7 Dec 2026) of Day One, Apple Journal, Stoic, Rosebud, Reflectly, Journey, Untold, AudioPen, Daylio, How We Feel, Bearable, Finch, Exist and Spotify Wrapped. Each idea is adapted to Daily Voice: on the phone, from your own words, no AI unless you opt in.
 
@@ -339,15 +341,15 @@ Two expert reviews (7 Dec 2026) of Day One, Apple Journal, Stoic, Rosebud, Refle
 | K3 | **Mood patterns, days with vs without** | Bearable Factor Effect, Exist, Reflectly | Upgrades J3 once there is enough data: compare mood on days with a theme vs days without, only after 3+ days on each side; tap to see the days behind it. | S | P1 || ✅ |
 | K4 | **"How did it go?" callbacks** | Apple Journal suggestions, Rosebud memory | Spot future plans ("dentist on Friday", "interview tomorrow"); on that day the wrap-up asks "You mentioned the dentist. How did it go?" | M | P1 || ✅ |
 | K5 | **Data safety first** | Lost-data complaints about Journey, Stoic, Daylio | Show "Last backup N days ago" on Today, one-tap backup to Files, monthly reminder. Pairs with F2 (IndexedDB) and F8. | S | P1 || ✅ |
-| K6 | **Forgiving streak** | Apple Journal flexible streaks; Finch and Day One complaints | Count "days logged this month" instead of a strict streak; allow one rest day a week; "Welcome back" after a gap, never guilt. | S | P2 | ⏳ |
+| K6 | **Forgiving streak** | Apple Journal flexible streaks; Finch and Day One complaints | Count "days logged this month" instead of a strict streak; allow one rest day a week; "Welcome back" after a gap, never guilt. | S | P2 | ✅ |
 | K7 | **People view** | Untold, Day One | Learn names you mention (you confirm them). Each person gets a page: how often, mood when they come up, last mention, On this day. Great for "time with the kids". | M | P2 |✅ |
 | K8 | **Ask your journal (offline)** | Untold "Ask your entries", Voicenotes | Merges with E1: "when did I last…", "how often…", "what did I do in March", answered from the phone with dates and snippets. | M | P2 |✅ |
 | K9 | **App lock and privacy blur** | Diarium, Stoic, Day One | Face ID style lock (passkey) and blur when the app goes to the background. Same as F10. | M | P2 | ⏳ |
 | K10 | **Theme threads** | AudioPen Super Summaries, Day One multi-entry summary | Tap a theme (e.g. "Planning the kids' events") to see its story over time: first mention, things done, what's still open. | M | P2 |✅ |
 | K11 | **Morning intention** | Rosebud, Stoic morning and evening | Optional "Today I want to…" in the morning; the 9 PM wrap-up asks if it happened; if not, it becomes an open loop. | S | P2 |✅ |
-| K12 | **Best day of the week and steadiness** | Exist, Daylio | 7 small bars of mood by weekday plus one line: "Your best days are usually Saturdays". | S | P3 | ⏳ |
-| K13 | **Lift ideas on rough days** | Bearable, How We Feel | On a Low or Rough evening, one line from your own data: "On past low days, a walk or time with family came before a better next day." | M | P3 | ⏳ |
-| K14 | **Sleep words as a factor** | Apple Health State of Mind | Spot "slept badly", "8 hours" and use sleep in the mood patterns (a web app can't read Apple Health). | M | P3 | ⏳ |
+| K12 | **Best day of the week and steadiness** | Exist, Daylio | 7 small bars of mood by weekday plus one line: "Your best days are usually Saturdays". | S | P3 | ✅ |
+| K13 | **Lift ideas on rough days** | Bearable, How We Feel | On a Low or Rough evening, one line from your own data: "On past low days, a walk or time with family came before a better next day." | M | P3 | ✅ |
+| K14 | **Sleep words as a factor** | Apple Health State of Mind | Spot "slept badly", "8 hours" and use sleep in the mood patterns (a web app can't read Apple Health). | M | P3 | ✅ |
 | K15 | **Opt-in Claude with your own key** | Day One Daily Chat | Same as Epic C: off by default, shows exactly what text is sent, used only for week or year write-ups. | M | P3 | ⏳ parked |
 
 How K1 to K5 were built (7 Dec 2026):
@@ -366,6 +368,13 @@ How the next batch was built (7 Dec 2026, version 2026.12.07.4):
 - **Share Year Wrapped as a picture:** "📤 Share image" in Year Wrapped makes a phone-sized poster (persona, numbers, top 5 themes, year of mood faces, happiest month and best day) and opens the share sheet to save it to Photos or send it. It leaves out quotes from your entries, so private words aren't shared by surprise.
 - **Backup** now also holds intentions and your People list. "Delete everything" clears them too.
 
+How the everyday extras were built (8 Dec 2026, version 2026.12.08.1):
+- **F4 Quick capture:** `?new=1` (or `#new`) opens Today with the cursor in the text box, then tidies the address. Because iPhone resumes the home-screen app (and ignores the path when a shortcut opens it cold), the app also comes back on Today, scrolled to the mic, after 10+ minutes away when you're not in the middle of something (Settings → Open ready to talk, on by default). The README has a guide for a Shortcut with `webapp://chandrukk.github.io/daily-voice/` on the Action button, Back Tap or a Lock Screen widget, with a warning that an `https://` link opens Safari's separate journal.
+- **K6 Forgiving streak:** History shows days journaled, days logged this month and a **day run** where one missed day a week counts as a rest day (two misses in a row, or two in one week, end it; an empty today never breaks it). Today ends with "📅 N days logged in December · 9-day run, rest days included". After 2+ days away, Today says "👋 Welcome back. No catching up needed" until you log.
+- **K12 Best day of the week:** an Insights card with 7 mood bars by weekday (in your week-start order) and one line such as "Your best days are usually Saturdays, and the toughest Mondays". Week and month look back 12 weeks; the year uses the year. It needs 10+ days, and a weekday must clearly stand apart from a typical one before it's named. Also says whether mood has been steady or had swings.
+- **K13 Lift ideas on rough days:** after 5 PM on a Low or Rough day, Today shows one line from your own past: "On past low days, a walk came before a better next day (3 of 4 times)". It looks at low days followed by a better next day, and only names things (walk, exercise, family, friends, outside, rest, music, reading, cooking, prayer or meditation) that came up on 2+ of them and more often than on low days that stayed low. No data, no tip; ✕ hides it for the day.
+- **K14 Sleep as a factor:** spots sleep words ("slept badly", "couldn't sleep", "woke up at 3", "slept well", "8 hours of sleep", "only 5 hours"); hours alone count as poor under 6 and good from 7. Insights gets a "😴 Sleep and mood" card (nights mentioned, average hours, mood after a poor night vs other days, see the days). With 3+ poor nights and 3+ other days, "A poor night's sleep" joins What weighs on you. The sleep words are left out of the mood for this comparison so they don't count twice.
+
 What successful apps avoid, and so will we:
 1. **Nagging and streak guilt.** At most one reminder a day, at a time you choose, never after you've already logged.
 2. **Charts with no answer.** Every chart leads with a plain sentence; show the evidence ("based on 6 updates") and never claim a cause.
@@ -380,7 +389,7 @@ From a review of v1 (code, QA report and iPhone behaviour):
 | F1 | Ask Safari to keep data persistent (`navigator.storage.persist()`), and show the storage status in Settings | Safari can clear website data for sites not used for a while; this lowers that risk | S | ✅ |
 | F2 | Move storage from localStorage to IndexedDB, with an automatic one-time migration | Room for years of entries plus saved digests; localStorage is about 5 MB | M | ✅ (next batch) |
 | F3 | Undo after delete (toast with Undo for 5 seconds) | Delete is permanent today; one wrong tap loses an entry | S | ✅ |
-| F4 | Quick capture link: `?new=1` opens straight to the text box, and a README guide for an iPhone Shortcut / Back Tap / Action button to launch it | Fewer taps between the thought and the save | S | ⏳ |
+| F4 | Quick capture link: `?new=1` opens straight to the text box, and a README guide for an iPhone Shortcut / Back Tap / Action button to launch it | Fewer taps between the thought and the save | S | ✅ |
 | F5 | Guided prompts under the mic that rotate ("What did you get done?", "How's your energy?", "Anything on your mind?") | Better input means better summaries and patterns | S | ⏳ (see K2) |
 | F6 | History filters: by tag, mood and date range | Search is text only today | M | ✅ |
 | F7 | Richer CSV: add tags, mood score, mood label, things done; plus a starter Jupyter notebook in `analysis/` | You like to analyze in Python; this makes it a 5-minute job | S | ✅ |
@@ -402,7 +411,7 @@ From a review of v1 (code, QA report and iPhone behaviour):
 | **R2.8 Insights that make sense** ✅ built | J1, J2, J3, J4 | Chandru's feedback after a week of daily use | About 1 day |
 | **R2.9 Best-of-market top 5** ✅ built | K1 Year Wrapped, K2 One more question, K3 mood patterns, K4 callbacks, K5 data safety | Chandru approved 7 Dec; December timing for the year recap | About 1 day |
 | **R2.10 Next batch** ✅ built | F2 bigger storage, K8 Ask your journal (E1), K7 People, K10 Theme threads, K11 Morning intention, share Wrapped as a picture | Chandru approved 7 Dec after a morning of use | About 1 day |
-| **R2.11 Next up (proposed)** ⏳ | K6 forgiving streak, F4 quick capture, K9 app lock, K12 best day of the week, K13 lift ideas on rough days, K14 sleep as a factor | Smaller everyday value and privacy | About 1 week |
+| **R2.11 Everyday extras** ✅ (K9 ⏳) | K6 forgiving streak, F4 quick capture, K12 best day of the week, K13 lift ideas on rough days, K14 sleep as a factor built 8 Dec 2026; K9 app lock still waiting on Chandru | Smaller everyday value and privacy | About 1 week |
 | **R3. AI summaries (opt-in)** | C0, C1, C2, C3, then AI headlines for D1/D2 | Upgrades the words once the structure works; you decide on the privacy trade-off | 1 week |
 | **R4. Deeper insights** | E2 (needs Epic C), F10/K9, B5, K12 to K14 | Patterns need months of data to be meaningful; storage move before the year view | 2 to 3 weeks |
 

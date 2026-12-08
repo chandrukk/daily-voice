@@ -17,8 +17,10 @@ A personal voice journal for iPhone. Tap the mic and talk about your day: chores
 | Remembered fixes | Fix a misheard word once ("anger kit" → "younger kid"), tap **Always fix**, and new entries get fixed too |
 | Day video | 🎬 A funny ~30-second **stick-figure video** of the day (midnight to 11 PM), with music and jingles. Save it to Photos |
 | Morning intention | ☀️ Before noon, say one thing you want to get to today. The evening wrap-up asks if it happened; if not, it becomes an open loop |
+| Gentle streak | 📅 **Days logged this month** and a run that allows **one rest day a week**, so one missed day never resets it. After a few days away, Today says **Welcome back**, never a guilt trip |
+| Rough days | 🌱 On a low evening, one line from **your own past**: what you'd done on low days that came before a better next day ("a walk"). Only shown when your entries back it up |
 | History | 💬 **Ask your journal** in plain words ("When did I last go to the gym?", "What did I do last week?", "How was my mood in November?"), answered on the phone with the dates and words behind it. Every entry grouped by day with a one-line gist, search, and filters by tag, mood and date |
-| Insights | Week, month and year views: summary in 3 lines, videos, top 5 life themes (tap one for its **story over time**), 👥 **People** (who came up, your mood on those days, what you did together), mood faces, habits, and when you journal. ✨ **Year Wrapped**, shareable as a picture |
+| Insights | Week, month and year views: summary in 3 lines, videos, top 5 life themes (tap one for its **story over time**), 👥 **People** (who came up, your mood on those days, what you did together), mood faces, **best day of the week** (mood by weekday), 😴 **sleep and mood** (from words like "slept badly" or "8 hours of sleep"), habits, and when you journal. ✨ **Year Wrapped**, shareable as a picture |
 | Settings | Save and restore backups, Export CSV (with tags, mood and things done), when the day is done, week start, remembered fixes, and Delete all, with Undo for single deletes |
 
 Everything above runs on the phone. Nothing is sent anywhere. Plans and next steps are in [docs/BACKLOG.md](docs/BACKLOG.md).
@@ -29,6 +31,22 @@ Open the GitHub Pages link: https://chandrukk.github.io/daily-voice/
 
 - **iPhone:** open in Safari, tap Share, then **Add to Home Screen**. The first time you tap the mic, tap Allow for the microphone and speech recognition.
 - If voice typing isn't offered, tap the text box and use the mic on the iPhone keyboard instead.
+
+## Open it in one tap (quick capture)
+
+Daily Voice opens on **Today with the mic at the top** whenever you come back after 10 minutes or more (Settings → **Open ready to talk**). To launch it from the side of the phone:
+
+1. Open the **Shortcuts** app, tap **+** to make a new shortcut, and name it **Daily Voice**.
+2. Add the action **Open URLs** with `webapp://chandrukk.github.io/daily-voice/`. This opens the **home-screen app** (iOS 16.4 or later), not Safari.
+3. Run it once to check that the Daily Voice app opens.
+4. Pick a trigger:
+   - **Action button** (iPhone 15 Pro and later): Settings → **Action Button** → swipe to **Shortcut** → choose **Daily Voice**.
+   - **Back Tap** (any recent iPhone): Settings → **Accessibility** → **Touch** → **Back Tap** → **Double Tap** → choose **Daily Voice**. Now a double tap on the back of the phone opens it.
+   - **Lock Screen or Control Center:** add the shortcut as a widget or control.
+
+Don't put the `https://` address in a shortcut: that opens Safari, and Safari keeps its own separate journal, so entries saved there won't show in the home-screen app.
+
+In a browser, `https://chandrukk.github.io/daily-voice/?new=1` opens straight to the text box with the cursor in it.
 
 ## A 9 PM reminder (iPhone Shortcuts)
 

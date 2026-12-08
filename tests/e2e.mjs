@@ -534,6 +534,76 @@ await page.unroute('**/version.js?*');
 const overflow = await page.evaluate(async () => document.documentElement.scrollWidth > window.innerWidth + 1);
 check(!overflow, 'no sideways scrolling');
 
+// ---------- This batch: F4 quick capture, K6 forgiving streak, K12 best weekday, K13 lift ideas, K14 sleep ----------
+{
+  const ctx2 = await browser.newContext({ ...devices['iPhone 13'] });
+  const pg = await ctx2.newPage();
+  pg.on('pageerror', e => errors.push('batch: ' + e.message));
+  pg.on('console', m => { if (m.type() === 'error') errors.push('batch: ' + m.text()); });
+  await pg.clock.setFixedTime(atHour(19, 30));
+  // 6 weeks of entries, then a 3-day gap before today. Saturdays are great; some low days bounce back after a walk.
+  const list = [];
+  const mk2 = (daysAgo, h, text) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, h, 0);
+    list.push({ id: `b${daysAgo}-${h}`, ts: d.toISOString(), text });
+  };
+  for (let i = 4; i <= 45; i++) {
+    const dow = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i).getDay();
+    if (dow === 6) { mk2(i, 10, 'Great day, so happy, lovely time with the kids at the park.'); continue; }
+    if (i % 6 === 0) { mk2(i, 8, 'Slept badly, kept waking up.'); mk2(i, 13, 'Awful day, so stressed and exhausted.'); mk2(i, 19, 'Went for an evening walk.'); continue; }
+    if (i % 6 === 5) { mk2(i, 12, 'Great day, feeling happy and calm.'); continue; }
+    mk2(i, 8, 'Slept well, about 8 hours of sleep.'); mk2(i, 12, 'Work was fine.');
+  }
+  await pg.goto(base + 'manifest.webmanifest');
+  await pg.evaluate((e) => { localStorage.setItem('dv.entries', JSON.stringify(e)); localStorage.setItem('dv.meta', JSON.stringify({ lastBackup: new Date().toISOString(), intentOn: false, followUps: false })); }, list);
+
+  // F4: ?new=1 opens on Today with the cursor in the text box, and tidies the address
+  await pg.goto(base + '?new=1');
+  await pg.waitForSelector('.recorder');
+  check(await pg.evaluate(() => document.activeElement && document.activeElement.id === 'draft'), 'F4: ?new=1 puts the cursor in the text box');
+  check(!/new=/.test(pg.url()), 'F4: the quick capture link is tidied from the address');
+
+  // K6: Welcome back after a gap, never guilt
+  check(/Welcome back/.test(await pg.locator('.card.welcome').innerText().catch(() => '')), 'K6: Welcome back shows after 3 days away');
+  if (shots) await pg.screenshot({ path: `${shots}/welcome.png` });
+
+  // K13: a low evening shows one lift idea from your own past
+  await pg.fill('#draft', 'Awful day, so stressed and exhausted. Everything went wrong.');
+  await pg.dispatchEvent('#draft', 'input');
+  await pg.click('#saveEntry');
+  check(await pg.locator('.card.welcome').count() === 0, 'K6: Welcome back goes away once you log');
+  const lift = await pg.locator('.liftcard').innerText().catch(() => '');
+  check(/On past low days, a walk came before a better next day/.test(lift), `K13: lift idea on a low evening: "${lift.split('\n')[1] || lift}"`);
+  if (shots) await pg.locator('.liftcard').screenshot({ path: `${shots}/lift.png` }).catch(() => {});
+  await pg.click('[data-act="liftDismiss"]');
+  check(await pg.locator('.liftcard').count() === 0, 'K13: the lift idea can be hidden for today');
+  check(/days? logged in/.test(await pg.locator('.rhythm').innerText().catch(() => '')), 'K6: Today shows days logged this month');
+
+  await pg.click('.tabbar [data-tab="history"]');
+  check(await pg.locator('.stats.four .stat').count() === 4 && /day run/.test(await pg.locator('.stats').innerText()), 'K6: History shows days this month and the forgiving run');
+
+  // K12 + K14 in Insights, last month
+  await pg.click('.tabbar [data-tab="insights"]');
+  await pg.click('[data-act="insKind"][data-kind="month"]');
+  await pg.click('[data-act="insPrev"]');
+  const wd = await pg.locator('.card.weekdays').innerText().catch(() => '');
+  check(/Your best days are usually Saturdays/.test(wd) && await pg.locator('.wdbars .wdb').count() === 7, 'K12: best day of the week with 7 bars');
+  if (shots) await pg.locator('.card.weekdays').screenshot({ path: `${shots}/weekday.png` }).catch(() => {});
+  const sl = await pg.locator('.sleepcard').innerText().catch(() => '');
+  check(/You talked about sleep on \d+ days/.test(sl) && /After a poor night, your days were mostly/.test(sl), 'K14: sleep and mood card');
+  check(/A poor night's sleep/.test((await pg.locator('.links').allInnerTexts()).join(' ')), 'K14: poor sleep joins "What weighs on you"');
+  if (shots) await pg.locator('.sleepcard').screenshot({ path: `${shots}/sleep.png` }).catch(() => {});
+
+  // F4: coming back after 10+ minutes lands on Today
+  await pg.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
+  await pg.clock.setFixedTime(atHour(19, 45));
+  await pg.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); });
+  check(await pg.locator('.recorder').count() === 1, 'F4: after 10+ minutes away the app opens on Today, ready to talk');
+  const ov = await pg.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  check(!ov, 'batch screens: no sideways scrolling');
+  await ctx2.close();
+}
+
 check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 await browser.close();
 server.close();
