@@ -243,6 +243,8 @@ if (shots) await page.screenshot({ path: `${shots}/insights-week.png`, fullPage:
 await page.click('[data-act="insPrev"]');
 check(await page.locator('[data-act="insNext"]').isEnabled(), 'can step back and forward');
 await page.click('[data-act="insKind"][data-kind="month"]');
+// Early in a month the previous week starts in last month, which has no seeded entries: step to this month.
+if (await page.locator('.mgrid.month button.mtile').count() === 0) await page.click('[data-act="insNext"]');
 check(await page.locator('.mgrid.month button.mtile').count() >= 1, 'month view shows a mood calendar');
 if (shots) await page.screenshot({ path: `${shots}/insights-month.png`, fullPage: true });
 await page.click('[data-act="insKind"][data-kind="year"]');
