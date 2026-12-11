@@ -184,3 +184,13 @@ test('lift ideas: today is never used as evidence', () => {
   const list = [entry('2026-12-01', 'Awful day. Went for a walk.'), entry('2026-12-02', 'Great day!')];
   assert.equal(I.liftIdeas(list, '2026-12-01').lows, 0);
 });
+
+// ---------- Catching up on missed days ----------
+test('missed days: empty days in the last week, oldest first, never today', () => {
+  const days = [T, back(T, 1), back(T, 4), back(T, 7), back(T, 10)];
+  assert.deepEqual(I.missedDays(days, T, 7), [back(T, 6), back(T, 5), back(T, 3), back(T, 2)]);
+  assert.deepEqual(I.missedDays([back(T, 3)], T, 7), [back(T, 2), back(T, 1)], 'nothing before the first day ever logged');
+  assert.deepEqual(I.missedDays([], T, 7), [], 'a new user has missed nothing');
+  assert.deepEqual(I.missedDays([back(T, 1), T], T, 7), [], 'all caught up');
+  assert.deepEqual(I.missedDays([back(T, 30)], T, 7).length, 7, 'looks back 7 days at most');
+});

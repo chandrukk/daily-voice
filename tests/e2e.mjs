@@ -243,6 +243,8 @@ if (shots) await page.screenshot({ path: `${shots}/insights-week.png`, fullPage:
 await page.click('[data-act="insPrev"]');
 check(await page.locator('[data-act="insNext"]').isEnabled(), 'can step back and forward');
 await page.click('[data-act="insKind"][data-kind="month"]');
+// Early in a month the previous week starts in last month, which has no seeded entries: step to this month.
+if (await page.locator('.mgrid.month button.mtile').count() === 0) await page.click('[data-act="insNext"]');
 check(await page.locator('.mgrid.month button.mtile').count() >= 1, 'month view shows a mood calendar');
 if (shots) await page.screenshot({ path: `${shots}/insights-month.png`, fullPage: true });
 await page.click('[data-act="insKind"][data-kind="year"]');
@@ -567,6 +569,12 @@ check(!overflow, 'no sideways scrolling');
   check(/Welcome back/.test(await pg.locator('.card.welcome').innerText().catch(() => '')), 'K6: Welcome back shows after 3 days away');
   if (shots) await pg.screenshot({ path: `${shots}/welcome.png` });
 
+  // Catch-up: the Welcome back card offers the missed days as one-tap buttons
+  const wbChips = await pg.locator('.card.missed [data-act="catchUp"]').count();
+  check(wbChips === 3, `Catch-up: after time away, the ${wbChips} missed days are one tap away`);
+  await pg.click('[data-act="missedSkip"]');
+  check(await pg.locator('.card.missed').count() === 0, 'Catch-up: Not now hides the missed days until tomorrow');
+
   // K13: a low evening shows one lift idea from your own past
   await pg.fill('#draft', 'Awful day, so stressed and exhausted. Everything went wrong.');
   await pg.dispatchEvent('#draft', 'input');
@@ -602,6 +610,62 @@ check(!overflow, 'no sideways scrolling');
   const ov = await pg.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   check(!ov, 'batch screens: no sideways scrolling');
   await ctx2.close();
+}
+
+// Catching up on missed days: a missed-days card with one-tap days, and Today / Yesterday / Pick a date above the mic
+{
+  const ctx3 = await browser.newContext({ ...devices['iPhone 13'], colorScheme: process.env.DARK ? 'dark' : 'light' });
+  await ctx3.addInitScript(() => {
+    const open = () => new Promise((res, rej) => { const r = indexedDB.open('daily-voice', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    window.__dvGet = async (k) => { const db = await open(); return new Promise((res) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => { res(r.result); db.close(); }; }); };
+  });
+  const pg = await ctx3.newPage();
+  pg.on('pageerror', e => errors.push(e.message));
+  await pg.clock.setFixedTime(atHour(13));
+  const kOf = (n) => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const list = [];
+  for (const i of [0, 3, 4, 5, 6]) list.push({ id: `c${i}`, ts: new Date(now.getFullYear(), now.getMonth(), now.getDate() - i, 9, 0).toISOString(), text: 'Took the kid to the bus stop, then work.' });
+  await pg.goto(base + 'manifest.webmanifest');
+  await pg.evaluate((e) => { localStorage.setItem('dv.entries', JSON.stringify(e)); localStorage.setItem('dv.meta', JSON.stringify({ lastBackup: new Date().toISOString(), intentOn: false, followUps: false })); }, list);
+  await pg.goto(base);
+  await pg.waitForSelector('.recorder');
+  const card = await pg.locator('.card.missed').innerText().catch(() => '');
+  check(/Nothing for \w+ or yesterday\./.test(card) && await pg.locator('.card.missed [data-act="catchUp"]').count() === 2, `Catch-up: card names the 2 missed days: "${card.split('\n')[0]}"`);
+  check(await pg.locator('.daychips .chip').count() === 3 && /Today/.test(await pg.locator('.daychips .chip.on').innerText()), 'Catch-up: Today / Yesterday / Pick a date sit above the mic, Today chosen');
+  if (shots) await pg.screenshot({ path: `${shots}/catchup-today.png` });
+
+  // One tap on a missed day: ready to record for that day
+  await pg.click(`.card.missed [data-day="${kOf(2)}"]`);
+  check(/📅/.test(await pg.locator('.daychips .chip.on').innerText()) && await pg.locator('.pastday').count() === 1, 'Catch-up: tapping a missed day switches the recorder to it');
+  await pg.fill('#draft', 'Long day at work, then a walk in the evening.');
+  await pg.dispatchEvent('#draft', 'input');
+  check(/^Save to /.test(await pg.locator('#saveEntry').innerText()), 'Catch-up: Save button names the day');
+  if (shots) await pg.screenshot({ path: `${shots}/catchup-pastday.png` });
+  await pg.click('#saveEntry');
+  const onDay = async (n) => pg.evaluate(async (k) => (await __dvGet('dv.entries')).filter(e => { const x = new Date(e.ts); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}` === k; }).length, kOf(n));
+  check(await onDay(2) === 1, 'Catch-up: the entry is saved on the missed day (local date)');
+  check(/Saved to/.test(await pg.locator('#toast').innerText()), 'Catch-up: toast says which day it went to');
+  await pg.click('#toast [data-act="goToday"]');
+  check(await pg.locator('.card.missed [data-act="catchUp"]').count() === 1, 'Catch-up: the card now shows only the day still missing');
+
+  // Yesterday chip
+  await pg.click('.daychips [data-day="' + kOf(1) + '"]');
+  check(/Yesterday/.test(await pg.locator('.daychips .chip.on').innerText()) && /Save to yesterday|Save to/.test(await pg.locator('#saveEntry').innerText()), 'Catch-up: Yesterday chip switches the day');
+  await pg.fill('#draft', 'Did the laundry and the dishwasher.');
+  await pg.dispatchEvent('#draft', 'input');
+  await pg.click('#saveEntry');
+  check(await onDay(1) === 1, 'Catch-up: Yesterday chip saves to yesterday');
+
+  // Pick a date (the iPhone date wheel sets the hidden input)
+  await pg.locator('#pickDate').fill(kOf(9));
+  check(await pg.locator('.pastday').count() === 1 && await pg.locator('.daychips .datechip.on').count() === 1, 'Catch-up: Pick a date switches to that day');
+  if (shots) await pg.screenshot({ path: `${shots}/catchup-picked.png` });
+  await pg.click('.daychips [data-day="' + kOf(0) + '"]');
+  check(await pg.locator('.pastday').count() === 0 && await pg.locator('.card.missed').count() === 0, 'Catch-up: back on Today, and all caught up means no card');
+
+  const ov = await pg.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  check(!ov, 'Catch-up: no sideways scrolling');
+  await ctx3.close();
 }
 
 check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`);

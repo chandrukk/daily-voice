@@ -923,6 +923,20 @@
       welcomeBack: !!last && away >= 2 };
   }
 
+  // Missed days (catch-up): days in the last `lookback` days (not today) with no entry, oldest first.
+  // Only counts days on or after the first day ever logged, so a new user isn't told they "missed" days.
+  function missedDays(dayList, today, lookback) {
+    const days = new Set(dayList);
+    const first = [...days].sort()[0];
+    if (!first) return [];
+    const out = [];
+    for (let i = Math.max(1, lookback || 7); i >= 1; i--) {
+      const k = addDays(today, -i);
+      if (k >= first && !days.has(k)) out.push(k);
+    }
+    return out;
+  }
+
   // Average mood per logged day, from each entry's mood.
   function dayMoods(list, opt) {
     const by = {};
@@ -1067,7 +1081,7 @@
     return { ideas, line, lows: lows.length, rebounds: up.length, days: ideas.allDays || [] };
   }
 
-  const api = { rhythm, dayMoods, weekdayMoods, sleepOf, moodWithoutSleep, sleepMood, liftIdeas, LIFTS, DAY_NAMES, words, stem, clauses, capFirst, isDup, trimTail, ROUTINE, IMPORTANT, KID_RE, MONTHS, WEEKDAYS, dayOf, yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+  const api = { rhythm, missedDays, dayMoods, weekdayMoods, sleepOf, moodWithoutSleep, sleepMood, liftIdeas, LIFTS, DAY_NAMES, words, stem, clauses, capFirst, isDup, trimTail, ROUTINE, IMPORTANT, KID_RE, MONTHS, WEEKDAYS, dayOf, yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
     periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Insights = api;

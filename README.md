@@ -9,6 +9,7 @@ A personal voice journal for iPhone. Tap the mic and talk about your day: chores
 | Area | What you get |
 | --- | --- |
 | Today | Big mic button, live words as you talk, edit before saving, and the day's timeline. Each entry gets **tags** (Work, Chores, Family, Exercise…), a **mood** worked out from your words, and the **things you did**, all changeable with one tap |
+| Catch up | 📅 Missed a day or two? Today shows **Nothing for Tuesday or yesterday. Add one?** with a button per day (last 7 days). **Today · Yesterday · Pick a date** sit right above the mic, so you choose the day before you talk |
 | Your day | Before 9 PM: **your day so far** (things done, mood through the day). After 9 PM: a crisp 3-sentence **summary**, your **top 3** (pin your own with ☆), and **Copy for Claude** for a deeper read. The time is a setting (9, 10 or 11 PM) |
 | Evening wrap-up | 🌙 After the cutoff: check your top 3, answer one question by voice (saved as a Reflection), then watch your day video. Counts evenings in a row |
 | Open loops | Things you said you need to do ("I need to call the dentist") show up with ✓ and ✕. When a later entry says you did it, the app points it out. Closed loops can make the top 3 |
