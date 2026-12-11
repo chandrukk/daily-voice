@@ -296,6 +296,60 @@ function welcomeBackHTML(k, list) {
     <p class="small muted">No catching up needed. Just tap the mic and say how today is going.</p></div>`;
 }
 
+// ---------- Catching up on missed days ----------
+// Days in the last week with nothing saved, after the first day you ever logged. "Not now" hides it until tomorrow.
+const MISSED_LOOKBACK = 7;
+function missedNow() {
+  if (meta.missedSkip === todayKey()) return [];
+  return I.missedDays([...new Set(entries.map(entryDay))], todayKey(), MISSED_LOOKBACK);
+}
+// "Yesterday", or "Tue 9" (weekday plus date, so a week ago doesn't look like today).
+function dayChipLabel(k) {
+  if (k === todayKey()) return 'Today';
+  if (k === addDays(todayKey(), -1)) return 'Yesterday';
+  const d = parseKey(k);
+  return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${d.getDate()}`;
+}
+function dayName(k) {
+  return k === addDays(todayKey(), -1) ? 'yesterday' : parseKey(k).toLocaleDateString(undefined, { weekday: 'long' });
+}
+function missedChipsHTML(days, extra) {
+  return `<div class="chips missedchips">${days.map(d =>
+    `<button class="chip" data-act="catchUp" data-day="${d}">+ ${esc(dayChipLabel(d))}</button>`).join('')}${extra || ''}</div>`;
+}
+function missedLine(days) {
+  if (days.length > 3) return `Nothing saved on ${days.length} of the last ${MISSED_LOOKBACK} days.`;
+  const names = days.map(dayName);
+  const list = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1];
+  return `Nothing for ${list}.`;
+}
+function missedCardHTML(k) {
+  if (k !== todayKey()) return '';
+  const missed = missedNow();
+  if (!missed.length) return '';
+  return `<div class="card missed"><p>📅 <b>${esc(missedLine(missed))}</b> Add one?</p>
+    ${missedChipsHTML(missed, '<button class="btn link notnow" data-act="missedSkip">Not now</button>')}</div>`;
+}
+// Date chips right above the mic: choose the day before you talk.
+function dayChipsHTML(k) {
+  const t = todayKey(), y = addDays(t, -1);
+  const other = k !== t && k !== y;
+  return `<div class="daychips" role="group" aria-label="Which day is this for?">
+    <button class="chip${k === t ? ' on' : ''}" data-act="pickDay" data-day="${t}" aria-pressed="${k === t}">Today</button>
+    <button class="chip${k === y ? ' on' : ''}" data-act="pickDay" data-day="${y}" aria-pressed="${k === y}">Yesterday</button>
+    <label class="chip datechip${other ? ' on' : ''}"><span>📅 ${other ? esc(dayChipLabel(k)) : 'Pick a date'}</span>
+      <input type="date" id="pickDate" max="${t}" value="${k}" aria-label="Pick a date"></label>
+  </div>`;
+}
+function goToDay(k, toTop) {
+  const t = todayKey();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(k || '')) return;
+  viewDate = k > t ? t : k;
+  editingId = null;
+  if (currentTab !== 'today') setTab('today', viewDate); else renderToday();
+  if (toTop) window.scrollTo(0, 0); // the mic is at the top, ready for that day
+}
+
 // ---------- Voice ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const voice = {
@@ -563,7 +617,8 @@ function saveDraftAsEntry() {
     followQ = pickFollowUp(entry);
     if (followQ) { markAsked(followQ.key); saveMeta(); }
   }
-  toast(fixed ? 'Saved, with your remembered fixes' : 'Saved');
+  if (viewDate !== todayKey()) toast(`Saved to ${shortDay(viewDate)}${fixed ? ', with your remembered fixes' : ''}`, { label: 'Back to today', act: 'goToday' });
+  else toast(fixed ? 'Saved, with your remembered fixes' : 'Saved');
   if (persisted === false && entries.length === 1) askPersist();
   renderToday();
 }
@@ -1308,11 +1363,12 @@ function renderToday() {
 
   app.innerHTML = `
     ${backupBanner()}
+    ${missedCardHTML(k)}
     <div class="card recorder">
+      ${dayChipsHTML(k)}
       <button class="mic${voice.want ? ' on' : ''}" id="mic" data-act="mic" aria-label="${voice.want ? 'Stop listening' : (keyboardMode() ? 'Talk with the keyboard mic' : 'Start talking')}">${voice.want ? STOP_SVG : MIC_SVG}</button>
       <p class="mic-label" id="micLabel">${voice.want ? 'Listening. Tap to stop.' : (draft ? 'Tap to add more' : 'Tap and talk')}</p>
-      ${k !== t ? `<div class="pastday" role="status"><p>📅 You're on <b>${esc(longDate(k))}</b>. What you save now goes to that day.</p>
-        <button class="btn secondary" data-act="goToday">Back to today</button></div>` : ''}
+      ${k !== t ? `<div class="pastday" role="status"><p>📅 Saving to <b>${esc(parseKey(k).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))}</b>, not today.</p></div>` : ''}
       ${wrapQ && k === t ? `<div class="wrapq"><p class="small muted">🌙 One question to end your day</p><p class="q">${esc(wrapQ.q)}</p>
         <div class="row end"><button class="btn link" data-act="wrapSkip">Skip</button></div></div>`
         : followQ && k === t ? `<div class="wrapq followq"><p class="small muted">💬 ${followQ.cb ? 'How did it go?' : 'One more question, if you like'}</p><p class="q">${esc(followQ.q)}</p>
@@ -1973,6 +2029,15 @@ document.addEventListener('click', (ev) => {
     case 'goToday':
       viewDate = todayKey(); renderToday();
       break;
+    case 'pickDay':
+      goToDay(b.dataset.day);
+      break;
+    case 'catchUp':
+      goToDay(b.dataset.day, true);
+      break;
+    case 'missedSkip':
+      meta.missedSkip = todayKey(); saveMeta(); renderToday();
+      break;
     case 'openDay':
       setTab('today', b.dataset.day);
       break;
@@ -2332,7 +2397,7 @@ document.addEventListener('click', (ev) => {
       break;
     case 'doWipe':
       entries = [];
-      delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen; delete meta.liftSeen; delete meta.asked; delete meta.callbacks; delete meta.wrappedSeen;
+      delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen; delete meta.liftSeen; delete meta.asked; delete meta.callbacks; delete meta.wrappedSeen; delete meta.missedSkip;
       delete meta.intents; delete meta.intentSkip; delete meta.people; delete meta.peopleNo;
       wrapQ = null; followQ = null;
       saveMeta();
@@ -2378,6 +2443,7 @@ document.addEventListener('input', (ev) => {
 
 document.addEventListener('change', (ev) => {
   if (ev.target.id === 'restoreFile') onRestoreFile(ev);
+  else if (ev.target.id === 'pickDate') { if (ev.target.value) goToDay(ev.target.value); }
   else if (ev.target.id === 'fTag') { filters.tag = ev.target.value; renderHistoryResults(); }
   else if (ev.target.id === 'fMood') { filters.mood = ev.target.value; renderHistoryResults(); }
   else if (ev.target.id === 'fRange') { filters.range = ev.target.value; renderHistoryResults(); }
