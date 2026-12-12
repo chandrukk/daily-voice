@@ -2609,7 +2609,8 @@ function reelRebuild() {
   $('#reelStatus', r.box).textContent = n
     ? `${n} scene${n === 1 ? '' : 's'} from your ${r.period ? unit : preview ? 'day so far' : 'day'}, ${Math.round(plan.duration)} seconds with ${track.toLowerCase()} music. Tap Play.` +
       (plan.priv ? ' Private: none of your words or names are shown.' : '') +
-      (preview ? ` The full day video is ready after ${cutoffLabel()}.` : '')
+      (preview ? ` The full day video is ready after ${cutoffLabel()}.` : '') +
+      (/iPhone|iPad/.test(navigator.userAgent) && !navigator.audioSession ? ' No sound? Turn the silent switch off.' : '')
     : 'Nothing to animate yet. Say what you did today, like "took the kid to the bus stop".';
   const vibe = plan.vibe;
   $('#reelOpts', r.box).innerHTML = `
@@ -2675,10 +2676,14 @@ async function reelPlay(record) {
     const btn = r.box.querySelector('[data-act="reelSave"]');
     btn.dataset.act = 'reelShare';
     btn.textContent = 'Save to Photos';
-    return;
+  } else {
+    downloadFile(r.file);
+    status.textContent = 'Video downloaded.';
   }
-  downloadFile(r.file);
-  status.textContent = 'Video downloaded.';
+  // Check the saved video really has sound, and say so if it doesn't.
+  const sound = await window.Reel.hasSound(res.blob);
+  r.sound = sound;
+  if (sound === false && reel === r) status.textContent += ' Heads up: this video came out without sound. Turn the silent switch off, keep the screen open, and tap Save video again.';
 }
 function downloadFile(file) {
   const url = URL.createObjectURL(file);

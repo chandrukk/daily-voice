@@ -1128,8 +1128,17 @@
   function makeAudio(plan) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
+    // iPhone: play like a video does, so the ring/silent switch doesn't mute the music (iOS 17 and later).
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* older iOS */ }
     const ac = new AC();
-    const master = ac.createGain(); master.gain.value = 0.6; master.connect(ac.destination);
+    // Everything goes through a compressor and a makeup gain, so the video is loud enough on a phone speaker.
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -22; comp.knee.value = 12; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.2;
+    const out = ac.createGain(); out.gain.value = 1.9;
+    comp.connect(out); out.connect(ac.destination);
+    const master = ac.createGain(); master.gain.value = 0.6; master.connect(comp);
+    // A short silent sound right away unlocks audio on iPhone inside the tap.
+    try { const sb = ac.createBufferSource(); sb.buffer = ac.createBuffer(1, 1, 22050); sb.connect(ac.destination); sb.start(0); } catch (e) { /* ok */ }
     const track = plan.track || 'bounce';
     // Music goes through a soft filter and a short echo; jingles go straight to the master.
     const music = ac.createGain(); music.gain.value = 1;
@@ -1258,7 +1267,7 @@
         }
       });
     }
-    return { ac, master, schedule };
+    return { ac, master: out, schedule };
   }
 
   // ---------- Player ----------
@@ -1331,6 +1340,22 @@
     return { play, stop, drawAt: render };
   }
 
+  // Checks that a saved video really has sound: decodes its audio and looks for anything above a whisper.
+  // Resolves true or false, or null when this browser can't tell.
+  async function hasSound(blob) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC || !blob) return null;
+    let ac = null;
+    try {
+      ac = new AC();
+      const data = await blob.arrayBuffer();
+      const buf = await new Promise((ok, no) => { const p = ac.decodeAudioData(data, ok, no); if (p && p.then) p.then(ok, no); });
+      let peak = 0;
+      for (let ch = 0; ch < buf.numberOfChannels; ch++) { const d = buf.getChannelData(ch); for (let i = 0; i < d.length; i += 64) peak = Math.max(peak, Math.abs(d[i])); }
+      return peak > 0.01;
+    } catch (e) { return null; } finally { if (ac) try { ac.close(); } catch (e) { /* ok */ } }
+  }
+
   // A cover picture as a PNG data URL (full HD), for sharing alongside the video.
   function coverDataURL(plan) {
     const cv = document.createElement('canvas');
@@ -1343,7 +1368,7 @@
 
   // A week, month or year as one video: the best scene from each day.
   // Week: every day, about 45 s. Month: up to 10 days, about 50 s. Year: the best day of each month, about 60 s.
-  // The 15-second cut keeps the 4 best days.
+  // The 15-second cut keeps the 3 best days.
   function planPeriod(allEntries, startKey, endKey, I, opts) {
     opts = opts || {};
     const kind = opts.kind || 'week';
@@ -1356,7 +1381,7 @@
       const best = p.beats.find(b => b.top) || p.beats[0];
       if (best) picks.push({ beat: best, day: k, weight: p.entries + Math.abs(p.avg) * 2 + (p.avg > 0 ? 1 : 0) });
     }
-    const capN = opts.short ? 4 : kind === 'year' ? 12 : kind === 'month' ? 10 : 7;
+    const capN = opts.short ? 3 : kind === 'year' ? 12 : kind === 'month' ? 10 : 7;
     if (kind === 'year') {
       const byMonth = new Map();
       picks.forEach(x => { const m = x.day.slice(0, 7); const b = byMonth.get(m); if (!b || x.weight > b.weight) byMonth.set(m, x); });
@@ -1384,7 +1409,7 @@
     return planPeriod(allEntries, startKey, endKey, I, Object.assign({}, opts, { kind: 'week' }));
   }
 
-  const api = { planPeriod, planWeek, plan, player, drawFrame, drawCover, drawLook, coverDataURL, LIB, SCENES, VIBES, HAIRS, LOOK_COLORS, TRACKS, W, H, SCALE,
+  const api = { planPeriod, planWeek, plan, player, hasSound, drawFrame, drawCover, drawLook, coverDataURL, LIB, SCENES, VIBES, HAIRS, LOOK_COLORS, TRACKS, W, H, SCALE,
     canRecord: () => !!pickMime() && !!HTMLCanvasElement.prototype.captureStream };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Reel = api;
