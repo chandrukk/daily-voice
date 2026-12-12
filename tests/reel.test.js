@@ -154,3 +154,14 @@ test('your people are the cast, private mode hides words and names, and the shor
   assert.ok(short.beats.length <= 3);
   assert.ok(short.duration <= 16.5, 'short ' + short.duration);
 });
+
+test('the 15-second cut of a week stays about 15 seconds', () => {
+  const R = require('../reel.js');
+  const all = [];
+  for (let d = 23; d <= 29; d++) all.push({ id: 'w' + d, ts: new Date(2026, 10, d, 10).toISOString(), text: 'Went for a walk and cleaned the garage' });
+  ['fun', 'sitcom', 'trailer', 'doc'].forEach(vibe => {
+    const p = R.planWeek(all, '2026-11-23', '2026-11-29', I, { short: true, vibe });
+    assert.ok(p.beats.length <= 3);
+    assert.ok(p.duration <= 16.5, vibe + ' ' + p.duration);
+  });
+});

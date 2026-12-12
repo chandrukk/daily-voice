@@ -332,6 +332,15 @@ if (!process.env.SKIP_RECORD) {
   const vpath = await (await vdl).path();
   const size = (await readFile(vpath)).length;
   check(size > 50000, `video file saved (${Math.round(size / 1024)} KB)`);
+  // The saved file has sound (music and jingles), not just pictures.
+  const b64 = (await readFile(vpath)).toString('base64');
+  const sound = await page.evaluate(async (b64) => {
+    const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return window.Reel.hasSound(new Blob([u]));
+  }, b64);
+  check(sound === true, 'saved video has sound');
+  await page.waitForTimeout(1500);
+  check(!/without sound/.test(await page.locator('#reelStatus').innerText()), 'no "without sound" warning after saving');
 }
 await page.click('[data-act="reelClose"]');
 check(await page.locator('.reel-overlay').count() === 0, 'Day video closes');
