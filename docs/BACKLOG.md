@@ -1,6 +1,6 @@
 # Daily Voice backlog: insights, summaries and next improvements
 
-_Last updated 7 Dec 2026 (next batch built)._
+_Last updated 12 Dec 2026 (a better day video built)._
 
 **Status:** Chandru picked R1 and R2, then the stick-figure day video (Epic G). All three are **built** in this PR. R3 (AI summaries) and R4 (deeper insights) are parked for later. On 1 Dec, after a day of real use, Chandru's fixes (Epic H) and Claude's top 3 next-level ideas (Epic I) were added, and Chandru said go for all six, on the phone with no AI. Both epics are **built** (see "How it was built" under each).
 
@@ -228,12 +228,29 @@ As Chandru, I want a 30-second animated stick-figure video of my day, so that I 
 - Save video records the animation with sound (MP4 on iPhone) and offers the share sheet, where Save Video puts it in Photos.
 - Nothing is uploaded.
 
-**Next ideas for the video (not built)**
-- G4. More scenes (dog walk, school pickup, doctor, coffee, gardening, birthday) and seasonal backgrounds.
-- G5. Pick the figure's look: hat, hair, glasses, color, and a little family cast (kid, partner, dog).
-- G6. Choose the vibe: "Sitcom", "Action movie trailer", "Nature documentary" captions and music.
-- G7. Weekly blooper reel: the best 6 moments of the week in 45 seconds.
-- G8. AI-written jokes from the day's words (needs Epic C), for captions that riff on what you actually said.
+**Next ideas for the video**
+- G4. More scenes ✅ built 12 Dec (see Epic L). Seasonal backgrounds still ⏳.
+- G5. Pick the figure's look and a family cast ✅ built 12 Dec (see Epic L).
+- G6. Choose the vibe ✅ built 12 Dec (see Epic L).
+- G7. Weekly blooper reel ✅ (the week video, built in I3).
+- G8. AI-written jokes from the day's words ⏳ parked with Epic C (it would send your words off the phone).
+
+### Epic L: A better day video (built 12 Dec 2026)
+
+Chandru, 12 Dec: the app is really good, but the video "can be made better". Claude proposed 8 ideas; Chandru chose **all 8**. All on the phone, no AI. Spoken narration was ruled out because an iPhone can't record its built-in voice into the video.
+
+| # | Story | Acceptance criteria | Status |
+| --- | --- | --- | --- |
+| L1 | **The day as a story** | A full day video splits into Morning, Afternoon and Evening chapter cards (only when the day spans more than one). The sky follows the time of each update: sunrise, day, sunset, night with moon and stars. A quick diagonal wipe hides every cut. The ending shows your **line of the day** (a sentence from your happiest update, in your words), then **your top 3**, then the score. | ✅ |
+| L2 | **Your cast and your look** | People you added in Insights appear in the scenes where you mention them (kids smaller, groups as two, a dog when you say "dog"), with name tags. The title says "starring: you, with ...". Settings has **Your stick figure**: color, hair (6 styles) and glasses, with a preview. | ✅ |
+| L3 | **Music that fits the day** | Five soundtracks: Upbeat (good day), Chill (ordinary day), Gentle (rough day, ending on a brighter chord), Epic (Trailer) and Nature (Documentary). Soft instruments with a filter and a little echo instead of square-wave beeps. Every cut lands on a beat. | ✅ |
+| L4 | **Fresher jokes** | At least 10 jokes per scene, rotated by date so none repeats within 10 days. The second meeting of a day is "Meeting #2". | ✅ |
+| L5 | **More scenes** | 10 new: school pickup, homework, doctor or dentist, sick day, party or birthday, trip, quiet time (prayer, temple, meditation), sports, gardening, coffee. | ✅ |
+| L6 | **Pick a vibe** | Fun, Sitcom (laugh track, "filmed before a live studio audience", applause), Trailer (black title, serif captions, letterbox, braams) and Nature (documentary narration captions). Remembered for next time. | ✅ |
+| L7 | **Polish** | Full HD (1080 x 1920) at a higher bitrate. Jokes pop in, captions slide up, cast slides in. | ✅ |
+| L8 | **Sharing** | A **15 s** cut (top 3 only), a **🖼 Cover** picture to share with the video, and **🔒 Private** mode: scene labels instead of your words, no names, no line of the day. Private is remembered. | ✅ |
+
+Notes: the full day video is now about 35 seconds (30 of scenes plus the ending). The style is saved in backups (settings.look, reelVibe, reelPriv) and restored when this phone has none set.
 
 ### Epic H: Fixes from the first full day of use (built)
 
@@ -411,6 +428,7 @@ From a review of v1 (code, QA report and iPhone behaviour):
 | **R2.8 Insights that make sense** ✅ built | J1, J2, J3, J4 | Chandru's feedback after a week of daily use | About 1 day |
 | **R2.9 Best-of-market top 5** ✅ built | K1 Year Wrapped, K2 One more question, K3 mood patterns, K4 callbacks, K5 data safety | Chandru approved 7 Dec; December timing for the year recap | About 1 day |
 | **R2.10 Next batch** ✅ built | F2 bigger storage, K8 Ask your journal (E1), K7 People, K10 Theme threads, K11 Morning intention, share Wrapped as a picture | Chandru approved 7 Dec after a morning of use | About 1 day |
+| **R2.12 A better day video** ✅ built | L1 to L8 | Chandru chose all 8 on 12 Dec | About 1 day |
 | **R2.11 Everyday extras** ✅ (K9 ⏳) | K6 forgiving streak, F4 quick capture, K12 best day of the week, K13 lift ideas on rough days, K14 sleep as a factor built 8 Dec 2026; K9 app lock still waiting on Chandru | Smaller everyday value and privacy | About 1 week |
 | **R3. AI summaries (opt-in)** | C0, C1, C2, C3, then AI headlines for D1/D2 | Upgrades the words once the structure works; you decide on the privacy trade-off | 1 week |
 | **R4. Deeper insights** | E2 (needs Epic C), F10/K9, B5, K12 to K14 | Patterns need months of data to be meaningful; storage move before the year view | 2 to 3 weeks |

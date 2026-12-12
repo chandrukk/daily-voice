@@ -296,8 +296,21 @@ select {
 
 /* Day video */
 .reel-overlay { position: fixed; inset: 0; z-index: 30; background: rgba(10, 9, 20, .82); display: flex; align-items: center; justify-content: center; padding: calc(10px + env(safe-area-inset-top)) 12px calc(10px + env(safe-area-inset-bottom)); }
-.reel-box { background: var(--card); border-radius: 18px; padding: 12px; width: min(420px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 8px; }
-.reel-box canvas { width: 100%; max-height: calc(100vh - 210px); object-fit: contain; border-radius: 12px; aspect-ratio: 9 / 16; }
+.reel-box { background: var(--card); border-radius: 18px; padding: 12px; width: min(420px, 100%); max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.reel-box canvas { width: 100%; max-height: calc(100vh - 360px); align-self: center; object-fit: contain; border-radius: 12px; aspect-ratio: 9 / 16; }
+.reel-opts { display: flex; flex-direction: column; gap: 6px; }
+.reel-opts .segs { margin: 0; }
+.reel-opts .seg { padding: 6px 8px; min-height: 36px; font-size: .9rem; white-space: nowrap; }
+.reel-opts .row { gap: 6px; flex-wrap: nowrap; }
+.seg.chip { flex: 0 0 auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.seg.chip.on { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
+.card.look .lookrow { display: flex; gap: 12px; align-items: flex-start; }
+.card.look canvas { width: 80px; height: 100px; flex: 0 0 auto; background: #f1effa; border-radius: 12px; }
+.card.look .lookopts { flex: 1; min-width: 0; }
+.card.look .lookopts p { margin: 4px 0; }
+.segs.wrap { flex-wrap: wrap; margin-bottom: 6px; }
+.segs.wrap .seg { flex: 0 1 auto; padding: 6px 10px; min-height: 34px; font-size: .88rem; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.2); }
 .reel-bar { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
 .reel-bar span { display: block; height: 100%; width: 0; background: var(--brand); }
 .reel-status { margin: 0; color: var(--muted); }

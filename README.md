@@ -16,7 +16,7 @@ A personal voice journal for iPhone. Tap the mic and talk about your day: chores
 | Looking back | **On this day** (a week, a month and a year ago) and a tappable **week story** that ends with a 45-second week video |
 | Edit your day | ✏️ Tap **Edit summary and top 3** on the day card and write it your way. The day video, week story and Insights use your words; your entries stay as they were. **Back to automatic** undoes it |
 | Remembered fixes | Fix a misheard word once ("anger kit" → "younger kid"), tap **Always fix**, and new entries get fixed too |
-| Day video | 🎬 A funny ~30-second **stick-figure video** of the day (midnight to 11 PM), with music and jingles. Save it to Photos |
+| Day video | 🎬 A funny ~30-second **stick-figure video** of the day (midnight to 11 PM), told in Morning, Afternoon and Evening chapters, with your people as the cast, music that fits your mood, your line of the day and your top 3. Pick a vibe (Fun, Sitcom, Trailer, Nature), a 15 s cut or 🔒 Private, then save it to Photos in full HD with a cover picture. Your figure's look is in Settings |
 | Morning intention | ☀️ Before noon, say one thing you want to get to today. The evening wrap-up asks if it happened; if not, it becomes an open loop |
 | Gentle streak | 📅 **Days logged this month** and a run that allows **one rest day a week**, so one missed day never resets it. After a few days away, Today says **Welcome back**, never a guilt trip |
 | Rough days | 🌱 On a low evening, one line from **your own past**: what you'd done on low days that came before a better next day ("a walk"). Only shown when your entries back it up |

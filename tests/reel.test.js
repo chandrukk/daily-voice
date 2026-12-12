@@ -31,7 +31,8 @@ test('about 30 seconds, at most 6 scenes, top 3 kept', () => {
   lines.push([21, 30, 'Finally finished the big presentation']);
   const p = Reel.plan(mk(lines), day, I);
   assert.equal(p.beats.length, 6);
-  assert.ok(Math.abs(p.duration - 30) < 0.01);
+  // About 30 seconds of scenes, plus chapter cards and the ending.
+  assert.ok(p.duration > 30 && p.duration < 40, 'duration ' + p.duration);
   assert.ok(p.beats.some(b => /presentation/i.test(b.item)));
   const ts = p.beats.map(b => b.ts);
   assert.deepEqual(ts, ts.slice().sort());
@@ -89,4 +90,67 @@ test('month and year videos pick the best days', () => {
   const y = R.planPeriod(all, '2026-01-01', '2026-12-31', I, { kind: 'year' });
   assert.equal(y.beats.length, 1);
   assert.equal(y.title, '2026');
+});
+
+test('a day is told in chapters, with the line of the day and the top 3 at the end', () => {
+  const p = Reel.plan(mk([[7, 40, 'Took the kid to the bus stop'], [9, 0, 'Fixed a bug at work'], [13, 0, 'Did the laundry'],
+    [18, 0, 'Cooked dinner'], [20, 0, 'So happy and proud of the kids today']]), day, I);
+  const types = p.segs.map(s => s.type);
+  assert.equal(types[0], 'title');
+  assert.deepEqual(p.segs.filter(s => s.type === 'chapter').map(s => s.chapter), ['morning', 'afternoon', 'evening']);
+  assert.deepEqual(types.slice(-3), ['line', 'top3', 'score']);
+  assert.match(p.line.text, /happy and proud/);
+  // Cuts land on the beat.
+  const beat = 60 / p.bpm;
+  p.segs.forEach(s => assert.ok(Math.abs(s.start / beat - Math.round(s.start / beat)) < 1e-6, s.type));
+});
+
+test('music follows the mood, and the vibe can override it', () => {
+  const happy = Reel.plan(mk([[9, 0, 'Amazing wonderful day, went for a walk']]), day, I);
+  const rough = Reel.plan(mk([[9, 0, 'Terrible awful day, called the bank']]), day, I);
+  assert.equal(happy.track, 'bounce');
+  assert.equal(rough.track, 'gentle');
+  assert.equal(Reel.plan(mk([[9, 0, 'Went for a walk']]), day, I, { vibe: 'trailer' }).track, 'epic');
+  assert.equal(Reel.plan(mk([[9, 0, 'Went for a walk']]), day, I, { vibe: 'doc' }).track, 'doc');
+});
+
+test('jokes: at least 10 per scene, no repeat within a week, and "#2" for the same kind twice', () => {
+  Reel.LIB.forEach(s => assert.ok(s.quips.length >= 10, s.id));
+  const quipOn = (k) => {
+    const d = new Date(k + 'T09:00:00');
+    return Reel.plan([{ id: 'q', ts: d.toISOString(), text: 'Did the laundry' }], k, I).beats[0].quip;
+  };
+  const days = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07'];
+  assert.equal(new Set(days.map(quipOn)).size, 7);
+  const p = Reel.plan(mk([[9, 0, 'Meeting with the team'], [11, 0, 'Did the laundry'], [14, 0, 'Meeting with the client']]), day, I);
+  const meetings = p.beats.filter(b => b.scene.id === 'meeting');
+  assert.equal(meetings.length, 2);
+  assert.match(meetings[1].quip, /#2/);
+});
+
+test('new scenes are matched', () => {
+  const cases = { 'Picked up the kids from school': 'pickup', 'Helped with homework': 'homework', 'Went to the dentist': 'doctor', 'Had a fever all day': 'sick',
+    'Celebrated a birthday': 'party', 'Flew to Chicago for a trip': 'trip', 'Went to the temple': 'pray', 'Played cricket in the park': 'sport',
+    'Watered the garden': 'garden', 'Had coffee with Ravi': 'coffee' };
+  Object.entries(cases).forEach(([text, id]) => {
+    const p = Reel.plan(mk([[10, 0, text]]), day, I);
+    assert.equal(p.beats[0].scene.id, id, text);
+    assert.ok(Reel.SCENES[id], 'drawn: ' + id);
+  });
+});
+
+test('your people are the cast, private mode hides words and names, and the short cut is 15 seconds', () => {
+  const cast = [{ name: 'Priya', kind: 'adult', test: (t) => /Priya/.test(t) }, { name: 'The kids', kind: 'kids', test: (t) => /\bkids\b/i.test(t) }];
+  const list = mk([[8, 0, 'Coffee with Priya'], [12, 0, 'Walked the dog'], [15, 0, 'Picked up the kids from school'], [19, 0, 'Cooked dinner with Priya'], [20, 0, 'Read a book']]);
+  const p = Reel.plan(list, day, I, { cast });
+  assert.deepEqual(p.beats[0].cast, [{ name: 'Priya', kind: 'adult' }]);
+  assert.ok(p.beats.some(b => b.cast.some(c => c.kind === 'dog')));
+  assert.deepEqual(p.starring, ['Priya', 'The kids']);
+  const priv = Reel.plan(list, day, I, { cast, priv: true });
+  assert.equal(priv.line, null);
+  assert.deepEqual(priv.starring, []);
+  assert.ok(!priv.segs.some(s => s.type === 'line'));
+  const short = Reel.plan(list, day, I, { short: true });
+  assert.ok(short.beats.length <= 3);
+  assert.ok(short.duration <= 16.5, 'short ' + short.duration);
 });
