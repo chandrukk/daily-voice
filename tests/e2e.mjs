@@ -306,6 +306,25 @@ await page.click('.tabbar [data-tab="today"]');
 await page.click('[data-act="openReel"]');
 check(await page.locator('.reel-overlay canvas').count() === 1, 'Day video opens');
 check(/scenes? from your day/.test(await page.locator('#reelStatus').innerText()), 'video plan has scenes');
+// Style options: vibe, 15-second cut, private mode and a cover picture.
+const reelStatus = () => page.locator('#reelStatus').innerText();
+const secs = async () => Number(((await reelStatus()).match(/(\d+) seconds/) || [])[1]);
+const fullSecs = await secs();
+check(fullSecs > 25 && fullSecs < 42, `full day video is about 30 seconds plus the ending (${fullSecs} s)`);
+await page.click('[data-act="reelLen"][data-v="short"]');
+check(await secs() <= 16, '15 s cut is about 15 seconds');
+await page.click('[data-act="reelLen"][data-v="full"]');
+await page.click('[data-act="reelVibe"][data-v="trailer"]');
+check(/epic music/.test(await reelStatus()) && await page.locator('[data-act="reelVibe"][data-v="trailer"][aria-pressed="true"]').count() === 1, 'Trailer vibe switches the music');
+check((await page.evaluate(() => __dvGet('dv.meta'))).reelVibe === 'trailer', 'the vibe is remembered');
+await page.click('[data-act="reelPriv"]');
+check(/Private: none of your words/.test(await reelStatus()), 'private mode says what it hides');
+if (shots) await page.screenshot({ path: `${shots}/reel-options.png` });
+await page.click('[data-act="reelPriv"]');
+await page.click('[data-act="reelVibe"][data-v="fun"]');
+const cdl = page.waitForEvent('download', { timeout: 15000 });
+await page.click('[data-act="reelCover"]');
+check((await cdl).suggestedFilename().endsWith('.png'), 'cover picture is saved as a PNG');
 if (shots) await page.screenshot({ path: `${shots}/reel.png` });
 if (!process.env.SKIP_RECORD) {
   const vdl = page.waitForEvent('download', { timeout: 60000 });
@@ -317,6 +336,14 @@ if (!process.env.SKIP_RECORD) {
 await page.click('[data-act="reelClose"]');
 check(await page.locator('.reel-overlay').count() === 0, 'Day video closes');
 await page.click('.tabbar [data-tab="settings"]');
+// Your stick figure's look.
+await page.click('[data-act="setLook"][data-k="hair"][data-v="curly"]');
+await page.click('[data-act="setLook"][data-k="glasses"][data-v="1"]');
+await page.click('[data-act="setLook"][data-k="color"][data-v="blue"]');
+const look = (await page.evaluate(() => __dvGet('dv.meta'))).look || {};
+check(look.hair === 'curly' && look.glasses === true && look.color === 'blue', 'figure look is saved');
+check(await page.locator('[data-act="setLook"][data-k="hair"][data-v="curly"][aria-pressed="true"]').count() === 1, 'the look buttons show the choice');
+if (shots) await page.locator('.card.look').screenshot({ path: `${shots}/look.png` });
 
 // Entries land on the day you say them, even after looking at an earlier day.
 const todayCount = async () => page.evaluate(async () => {

@@ -684,7 +684,7 @@ function backupJSON() {
   return JSON.stringify({ app: 'daily-voice', version: 3, exportedAt: new Date().toISOString(), entries,
     pins: meta.pins || {}, dayEdits: meta.dayEdits || {}, fixes: fixesList(), wraps: meta.wraps || {}, loops: meta.loops || {},
     loopEdits: meta.loopEdits || {}, callbacks: meta.callbacks || {}, intents: meta.intents || {}, people: peopleList(), peopleNo: meta.peopleNo || [],
-    settings: { cutoff: cutoffHour(), weekStart: weekStart() } }, null, 2);
+    settings: { cutoff: cutoffHour(), weekStart: weekStart(), look: lookOf(), reelVibe: meta.reelVibe || 'fun', reelPriv: !!meta.reelPriv } }, null, 2);
 }
 
 function download(name, text, type) {
@@ -806,6 +806,18 @@ function mergeMeta(data) {
     });
     meta.people = have;
   }
+  // Your video style comes back too, unless you already set one on this phone.
+  const st = data.settings && typeof data.settings === 'object' ? data.settings : {};
+  if (!meta.look && st.look && typeof st.look === 'object') {
+    const L = window.Reel ? window.Reel.LOOK_COLORS : {};
+    const look = {};
+    if (L[st.look.color]) look.color = st.look.color;
+    if (window.Reel && window.Reel.HAIRS.includes(st.look.hair)) look.hair = st.look.hair;
+    look.glasses = !!st.look.glasses;
+    meta.look = look;
+  }
+  if (!meta.reelVibe && window.Reel && window.Reel.VIBES.includes(st.reelVibe)) meta.reelVibe = st.reelVibe;
+  if (meta.reelPriv == null && typeof st.reelPriv === 'boolean') meta.reelPriv = st.reelPriv;
   if (Array.isArray(data.peopleNo)) meta.peopleNo = [...new Set((meta.peopleNo || []).concat(data.peopleNo.filter(x => typeof x === 'string')))].slice(-200);
   if (data.loopEdits && typeof data.loopEdits === 'object') {
     meta.loopEdits = meta.loopEdits || {};
@@ -983,7 +995,17 @@ function closedOn(day) {
 let loopEditing = null; // open loop whose wording is being fixed
 const editFor = (k) => (meta.dayEdits && meta.dayEdits[k]) || null;
 const digestFor = (k, list) => I.dayDigest(list || entriesOn(k), { pins: pinsFor(k), extra: closedOn(k), edit: editFor(k) });
-const reelOpts = (k) => ({ pins: pinsFor(k), edit: editFor(k) });
+// How your videos look: vibe and private mode (remembered), your figure's look, and your people as the cast.
+const CAST_KIND = { kids: 'kids', son: 'kid', daughter: 'kid', younger: 'kid', older: 'kid', team: 'group', friends: 'group', parents: 'group', inlaws: 'group' };
+const lookOf = () => Object.assign({ color: 'ink', hair: 'none', glasses: false }, meta.look || {});
+function reelStyle(short) {
+  const cast = peopleList().map(p => ({ name: p.name, kind: CAST_KIND[p.rel] || 'adult', test: X.personTest(p) }));
+  return { vibe: meta.reelVibe || 'fun', priv: !!meta.reelPriv, short: !!short, look: lookOf(), cast };
+}
+const reelOpts = (k, short) => Object.assign({ pins: pinsFor(k), edit: editFor(k) }, reelStyle(short));
+// A week, month or year video, made again whenever the style changes.
+const periodMaker = (start, end, kind) => (short) => window.Reel.planPeriod(entries, start, end, I,
+  Object.assign({ kind, pins: meta.pins || {}, edits: meta.dayEdits || {} }, reelStyle(short)));
 let dayEditing = null; // day whose summary and top 3 are open for editing
 
 // ---------- Evening wrap-up (I1) ----------
@@ -1948,6 +1970,8 @@ function renderSettings() {
       <p class="muted small">When you come back after 10 minutes or more, Daily Voice opens on Today with the mic at the top. A Shortcut, Back Tap or the Action button can open it in one tap: see the guide in the README.</p>
     </div>
 
+    ${lookCardHTML()}
+
     <div class="card">
       <h2>Remembered fixes</h2>
       <p class="muted small">When you correct a word the phone misheard, tap <b>Always fix</b> and Daily Voice fixes it in new entries too.</p>
@@ -1984,6 +2008,28 @@ function renderSettings() {
         : '<button class="btn danger" data-act="askWipe">Delete all entries</button>'}
     </div>
     <p class="muted small center">Daily Voice v3</p>`;
+  const lp = $('#lookPreview');
+  if (lp && window.Reel) window.Reel.drawLook(lp, lookOf());
+}
+const LOOK_NAMES = { ink: 'Classic', blue: 'Blue', red: 'Red', green: 'Green', purple: 'Purple', orange: 'Orange' };
+const HAIR_NAMES = { none: 'None', short: 'Short', long: 'Long', bun: 'Bun', curly: 'Curly', spiky: 'Spiky' };
+function lookCardHTML() {
+  const look = lookOf();
+  const segs = (k, names, label) => `<div class="segs wrap" role="group" aria-label="${label}">${Object.keys(names).map(v =>
+    `<button class="seg${String(look[k]) === v ? ' on' : ''}" data-act="setLook" data-k="${k}" data-v="${v}" aria-pressed="${String(look[k]) === v}">${
+      k === 'color' ? `<span class="swatch" style="background:${window.Reel.LOOK_COLORS[v]}"></span>` : ''}${names[v]}</button>`).join('')}</div>`;
+  return `<div class="card look">
+      <h2>Your stick figure</h2>
+      <p class="muted small">How you look in your videos. The people you added in Insights join you as the cast.</p>
+      <div class="lookrow">
+        <canvas id="lookPreview" width="160" height="200" aria-label="Preview of your stick figure"></canvas>
+        <div class="lookopts">
+          <p class="small"><b>Color</b></p>${segs('color', LOOK_NAMES, 'Figure color')}
+          <p class="small"><b>Hair</b></p>${segs('hair', HAIR_NAMES, 'Hair')}
+          <p class="small"><b>Glasses</b></p>${segs('glasses', { false: 'No', true: 'Yes' }, 'Glasses').replace(/data-v="(true|false)"/g, (m, v) => `data-v="${v === 'true' ? 1 : 0}"`)}
+        </div>
+      </div>
+    </div>`;
 }
 
 // ---------- Events ----------
@@ -2276,7 +2322,7 @@ document.addEventListener('click', (ev) => {
     case 'wrappedVideo': {
       const st = story;
       closeStory();
-      if (st) openReel(st.start, window.Reel.planPeriod(entries, st.start, st.end, I, { kind: 'year', pins: meta.pins || {}, edits: meta.dayEdits || {} }));
+      if (st) openReel(st.start, periodMaker(st.start, st.end, 'year'));
       break;
     }
     case 'setFollow':
@@ -2306,16 +2352,33 @@ document.addEventListener('click', (ev) => {
     case 'storyVideo': {
       const st = story;
       closeStory();
-      if (st) openReel(st.start, window.Reel.planWeek(entries, st.start, st.end, I, { pins: meta.pins || {}, edits: meta.dayEdits || {} }));
+      if (st) openReel(st.start, periodMaker(st.start, st.end, 'week'));
       break;
     }
     case 'openReel':
       openReel(b.dataset.day);
       break;
     case 'periodVideo':
-      openReel(b.dataset.start, window.Reel.planPeriod(entries, b.dataset.start, b.dataset.end, I,
-        { kind: b.dataset.kind, pins: meta.pins || {}, edits: meta.dayEdits || {} }));
+      openReel(b.dataset.start, periodMaker(b.dataset.start, b.dataset.end, b.dataset.kind));
       break;
+    case 'reelVibe':
+      if (reel && !reel.busy) { meta.reelVibe = b.dataset.v; saveMeta(); reelRebuild(); }
+      break;
+    case 'reelLen':
+      if (reel && !reel.busy) { reel.short = b.dataset.v === 'short'; reelRebuild(); }
+      break;
+    case 'reelPriv':
+      if (reel && !reel.busy) { meta.reelPriv = !meta.reelPriv; saveMeta(); reelRebuild(); }
+      break;
+    case 'reelCover':
+      reelCover();
+      break;
+    case 'setLook': {
+      const look = lookOf();
+      if (b.dataset.k === 'glasses') look.glasses = b.dataset.v === '1'; else look[b.dataset.k] = b.dataset.v;
+      meta.look = look; saveMeta(); renderSettings();
+      break;
+    }
     case 'reelPlay':
       reelPlay(false);
       break;
@@ -2506,31 +2569,82 @@ setInterval(checkNewDay, 60000);
 // ---------- Day video ----------
 let reel = null;
 let lastLoop = null;
-function openReel(day, weekPlan) {
-  const plan = weekPlan || window.Reel.plan(entries, day, I, reelOpts(day));
-  const preview = !weekPlan && !isFinal(day);
+const VIBE_NAMES = { fun: 'Fun', sitcom: 'Sitcom', trailer: 'Trailer', doc: 'Nature' };
+// make(short) builds the plan for a week, month or year video; without it, the day video for that day.
+function openReel(day, make) {
   if (voice.want) stopListening();
   const box = document.createElement('div');
   box.className = 'reel-overlay';
   box.setAttribute('role', 'dialog');
-  const unit = weekPlan ? (weekPlan.kind || 'week') : 'day';
-  box.setAttribute('aria-label', unit.charAt(0).toUpperCase() + unit.slice(1) + ' video');
   box.innerHTML = `<div class="reel-box">
-      <canvas id="reelCanvas" aria-label="Animated stick-figure video of your day"></canvas>
+      <canvas id="reelCanvas" aria-label="Animated stick-figure video"></canvas>
       <div class="reel-bar"><span id="reelFill"></span></div>
-      <p class="small reel-status" id="reelStatus" role="status">${plan.beats.length
-        ? `${plan.beats.length} scene${plan.beats.length === 1 ? '' : 's'} from your ${weekPlan ? unit : preview ? 'day so far' : 'day'}, with sound. Tap Play.${preview ? ` The full day video is ready after ${cutoffLabel()}.` : ''}`
-        : 'Nothing to animate yet. Say what you did today, like "took the kid to the bus stop".'}</p>
+      <p class="small reel-status" id="reelStatus" role="status"></p>
+      <div class="reel-opts" id="reelOpts"></div>
       <div class="row between">
         <button class="btn link" data-act="reelClose">Close</button>
         <div class="row">
-          <button class="btn secondary" data-act="reelPlay" ${plan.beats.length ? '' : 'disabled'}>▶ Play</button>
-          <button class="btn" data-act="reelSave" ${plan.beats.length && window.Reel.canRecord() ? '' : 'disabled'}>Save video</button>
+          <button class="btn secondary" data-act="reelPlay">▶ Play</button>
+          <button class="btn" data-act="reelSave">Save video</button>
         </div>
       </div>
     </div>`;
   document.body.appendChild(box);
-  reel = { box, plan, player: window.Reel.player($('#reelCanvas', box), plan), busy: false };
+  reel = { box, day, make: make || ((short) => window.Reel.plan(entries, day, I, reelOpts(day, short))), period: !!make, short: false, busy: false };
+  reelRebuild();
+}
+// Makes the plan again with the current style (vibe, length, private) and redraws the controls.
+function reelRebuild() {
+  const r = reel;
+  if (!r) return;
+  if (r.player) r.player.stop();
+  const plan = r.make(r.short);
+  const preview = !r.period && !isFinal(r.day);
+  const unit = r.period ? (plan.kind || 'week') : 'day';
+  r.plan = plan;
+  r.file = null;
+  r.box.setAttribute('aria-label', unit.charAt(0).toUpperCase() + unit.slice(1) + ' video');
+  const n = plan.beats.length;
+  const track = (window.Reel.TRACKS[plan.track] || {}).label || '';
+  $('#reelStatus', r.box).textContent = n
+    ? `${n} scene${n === 1 ? '' : 's'} from your ${r.period ? unit : preview ? 'day so far' : 'day'}, ${Math.round(plan.duration)} seconds with ${track.toLowerCase()} music. Tap Play.` +
+      (plan.priv ? ' Private: none of your words or names are shown.' : '') +
+      (preview ? ` The full day video is ready after ${cutoffLabel()}.` : '')
+    : 'Nothing to animate yet. Say what you did today, like "took the kid to the bus stop".';
+  const vibe = plan.vibe;
+  $('#reelOpts', r.box).innerHTML = `
+    <div class="segs" role="group" aria-label="Video style">${window.Reel.VIBES.map(v =>
+      `<button class="seg${vibe === v ? ' on' : ''}" data-act="reelVibe" data-v="${v}" aria-pressed="${vibe === v}">${VIBE_NAMES[v]}</button>`).join('')}</div>
+    <div class="row between">
+      <div class="segs inline" role="group" aria-label="Length">
+        <button class="seg${!r.short ? ' on' : ''}" data-act="reelLen" data-v="full" aria-pressed="${!r.short}">Full</button>
+        <button class="seg${r.short ? ' on' : ''}" data-act="reelLen" data-v="short" aria-pressed="${r.short}">15 s</button>
+      </div>
+      <div class="row">
+        <button class="seg chip${plan.priv ? ' on' : ''}" data-act="reelPriv" aria-pressed="${plan.priv}">🔒 Private</button>
+        <button class="seg chip" data-act="reelCover" ${n ? '' : 'disabled'}>🖼 Cover</button>
+      </div>
+    </div>`;
+  const play = r.box.querySelector('[data-act="reelPlay"]');
+  const save = r.box.querySelector('[data-act="reelSave"],[data-act="reelShare"]');
+  save.dataset.act = 'reelSave'; save.textContent = 'Save video';
+  play.disabled = !n;
+  save.disabled = !(n && window.Reel.canRecord());
+  $('#reelFill', r.box).style.width = '0';
+  r.player = window.Reel.player($('#reelCanvas', r.box), plan);
+}
+// A still cover picture for sharing with the video. Made and shared within the tap, as iPhone needs.
+function reelCover() {
+  if (!reel || !reel.plan.beats.length || reel.busy) return;
+  const url = window.Reel.coverDataURL(reel.plan);
+  const bin = atob(url.split(',')[1]);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const file = new File([bytes], `daily-voice-cover-${reel.plan.day}.png`, { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: 'My ' + (reel.plan.week ? (reel.plan.kind || 'week') : 'day') }).catch(err => { if (!err || err.name !== 'AbortError') downloadFile(file); });
+  } else downloadFile(file);
+  $('#reelStatus', reel.box).textContent = 'Cover picture ready. Save Image puts it in Photos.';
 }
 function closeReel() {
   if (!reel) return;
@@ -2542,13 +2656,13 @@ async function reelPlay(record) {
   if (!reel || reel.busy) return;
   const r = reel;
   r.busy = true;
-  r.box.querySelectorAll('[data-act="reelPlay"],[data-act="reelSave"],[data-act="reelShare"]').forEach(x => { x.disabled = true; });
+  r.box.querySelectorAll('[data-act="reelPlay"],[data-act="reelSave"],[data-act="reelShare"],[data-act="reelCover"],.reel-opts button').forEach(x => { x.disabled = true; });
   const status = $('#reelStatus', r.box), fill = $('#reelFill', r.box);
   status.textContent = record ? `Recording your video. Keep this screen open for about ${Math.round(r.plan.duration)} seconds.` : 'Playing…';
   const res = await r.player.play({ record, onProgress: (q) => { fill.style.width = (q * 100).toFixed(1) + '%'; } });
   if (reel !== r) return; // closed meanwhile
   r.busy = false;
-  r.box.querySelectorAll('[data-act="reelPlay"],[data-act="reelSave"],[data-act="reelShare"]').forEach(x => { x.disabled = false; });
+  r.box.querySelectorAll('[data-act="reelPlay"],[data-act="reelSave"],[data-act="reelShare"],[data-act="reelCover"],.reel-opts button').forEach(x => { x.disabled = false; });
   if (record) { const sb = r.box.querySelector('[data-act="reelShare"]'); if (sb) { sb.dataset.act = 'reelSave'; sb.textContent = 'Save video'; } }
   if (res.error) { status.textContent = res.error; return; }
   if (!record) { status.textContent = 'Want to keep it? Tap Save video.'; return; }
