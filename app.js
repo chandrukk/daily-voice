@@ -95,6 +95,8 @@ function persist(key, value) {
 // Tags, mood and "things done" are worked out by insights.js; tags/mood here are only set when you change them.
 const I = window.Insights;
 // Clean up an entry from storage or a backup file so odd values can't break the app.
+// Any tidy tag name is kept: your own tags and extra tags are set up after the entries load.
+const isTagName = (t) => typeof t === 'string' && /^[A-Za-z0-9][A-Za-z0-9 &'-]{0,19}$/.test(t);
 function cleanEntry(e) {
   if (!e || typeof e !== 'object' || typeof e.text !== 'string' || !e.text.trim()) return null;
   if (e.id == null || e.id === '' || e.ts == null || e.ts === '') return null;
@@ -103,7 +105,7 @@ function cleanEntry(e) {
   const out = { id: String(e.id), ts: d.toISOString(), text: e.text };
   if (e.editedAt && !isNaN(new Date(e.editedAt))) out.editedAt = new Date(e.editedAt).toISOString();
   if (Array.isArray(e.tags)) {
-    const tags = [...new Set(e.tags.filter(t => I.TAG_NAMES.includes(t)))];
+    const tags = [...new Set(e.tags.filter(isTagName))];
     if (tags.length) out.tags = tags;
   }
   if (Number.isInteger(e.mood) && e.mood >= -2 && e.mood <= 2) out.mood = e.mood;
@@ -620,6 +622,7 @@ function saveDraftAsEntry() {
   if (viewDate !== todayKey()) toast(`Saved to ${shortDay(viewDate)}${fixed ? ', with your remembered fixes' : ''}`, { label: 'Back to today', act: 'goToday' });
   else toast(fixed ? 'Saved, with your remembered fixes' : 'Saved');
   if (persisted === false && entries.length === 1) askPersist();
+  ideaTurn = 0; // the best-fitting idea for what's still missing today
   renderToday();
 }
 
@@ -684,7 +687,7 @@ function backupJSON() {
   return JSON.stringify({ app: 'daily-voice', version: 3, exportedAt: new Date().toISOString(), entries,
     pins: meta.pins || {}, dayEdits: meta.dayEdits || {}, fixes: fixesList(), wraps: meta.wraps || {}, loops: meta.loops || {},
     loopEdits: meta.loopEdits || {}, callbacks: meta.callbacks || {}, intents: meta.intents || {}, people: peopleList(), peopleNo: meta.peopleNo || [],
-    settings: { cutoff: cutoffHour(), weekStart: weekStart(), look: lookOf(), reelVibe: meta.reelVibe || 'fun', reelPriv: !!meta.reelPriv } }, null, 2);
+    settings: { cutoff: cutoffHour(), weekStart: weekStart(), look: lookOf(), reelVibe: meta.reelVibe || 'fun', reelPriv: !!meta.reelPriv, tagPrefs: I.cleanTagPrefs(meta.tagPrefs), hints: hintsOn() } }, null, 2);
 }
 
 function download(name, text, type) {
@@ -818,6 +821,9 @@ function mergeMeta(data) {
   }
   if (!meta.reelVibe && window.Reel && window.Reel.VIBES.includes(st.reelVibe)) meta.reelVibe = st.reelVibe;
   if (meta.reelPriv == null && typeof st.reelPriv === 'boolean') meta.reelPriv = st.reelPriv;
+  // Your tag choices come back too, unless you already changed tags on this phone.
+  if (!meta.tagPrefs && st.tagPrefs && typeof st.tagPrefs === 'object') { meta.tagPrefs = I.cleanTagPrefs(st.tagPrefs); applyTagPrefs(); }
+  if (meta.hints == null && typeof st.hints === 'boolean') meta.hints = st.hints;
   if (Array.isArray(data.peopleNo)) meta.peopleNo = [...new Set((meta.peopleNo || []).concat(data.peopleNo.filter(x => typeof x === 'string')))].slice(-200);
   if (data.loopEdits && typeof data.loopEdits === 'object') {
     meta.loopEdits = meta.loopEdits || {};
@@ -868,6 +874,8 @@ let confirmDeleteId = null;
 let searchQuery = '';
 let confirmWipe = false;
 let tagEditId = null;
+let tagOpen = null;
+let ideaTurn = 0;
 let lastDeleted = null;
 const filters = { tag: '', mood: '', range: 'all' };
 let insightsKind = 'week';
@@ -1166,7 +1174,7 @@ function entryHTML(e, highlight) {
   const tagEditor = tagEditId === e.id ? `
     <div class="tag-editor" role="group" aria-label="Change tags and mood">
       <p class="small muted">Tap tags to turn them on or off.</p>
-      <div class="chips">${I.TAG_NAMES.map(t => `<button class="chip tag${a.tags.includes(t) ? ' on' : ''}" data-act="toggleTag" data-id="${esc(e.id)}" data-tag="${t}" aria-pressed="${a.tags.includes(t)}">${t}</button>`).join('')}</div>
+      <div class="chips">${[...new Set(I.TAG_NAMES.concat(a.tags))].map(t => `<button class="chip tag${a.tags.includes(t) ? ' on' : ''}" data-act="toggleTag" data-id="${esc(e.id)}" data-tag="${esc(t)}" aria-pressed="${a.tags.includes(t)}">${esc(t)}</button>`).join('')}</div>
       <p class="small muted">Mood</p>
       <div class="chips">${[-2, -1, 0, 1, 2].map(m => `<button class="chip mood ${moodClass(m)}${a.mood === m ? ' on' : ''}" data-act="setMood" data-id="${esc(e.id)}" data-mood="${m}" aria-pressed="${a.mood === m}">${MOOD_EMOJI[m]} ${I.moodLabel(m)}</button>`).join('')}</div>
       <div class="row between">
@@ -1395,7 +1403,7 @@ function renderToday() {
         <div class="row end"><button class="btn link" data-act="wrapSkip">Skip</button></div></div>`
         : followQ && k === t ? `<div class="wrapq followq"><p class="small muted">💬 ${followQ.cb ? 'How did it go?' : 'One more question, if you like'}</p><p class="q">${esc(followQ.q)}</p>
         <div class="row end"><button class="btn link" data-act="followSkip">Skip</button></div></div>`
-        : `<p class="muted small mic-hint">${hint}</p>`}
+        : micIdeaHTML(k, list, hint)}
       ${voiceNoteHTML()}
       <div class="draft">
         <textarea id="draft" aria-label="Your entry" placeholder="Your words show up here. You can fix them before saving.">${esc(draft)}</textarea>
@@ -1905,6 +1913,157 @@ function renderInsights() {
     ` : ''}`;
 }
 
+// ---------- Ideas under the mic (F5) ----------
+const hintsOn = () => meta.hints !== false;
+function ideasFor(k, list) {
+  const now = new Date();
+  return I.micPrompts(k === todayKey() ? list : [], now.getHours(), now.getDay(), k !== todayKey());
+}
+function micIdeaHTML(k, list, hint) {
+  if (!hintsOn()) return `<p class="muted small mic-hint">${hint}</p>`;
+  const ideas = ideasFor(k, list);
+  // Until the keyboard-mic habit sticks, keep the how-to line too.
+  const how = keyboardMode() && entries.length < 5 && k === todayKey() ? `<p class="muted small mic-hint">${hint}</p>` : '';
+  return `<button class="mic-idea" id="micIdea" data-act="nextIdea" aria-label="Show another idea of what to talk about">
+      <span aria-hidden="true">💡</span> <span id="ideaText">${esc(ideas[ideaTurn % ideas.length])}</span> <span class="again" aria-hidden="true">↻</span></button>${how}`;
+}
+
+// ---------- Your tags ----------
+function applyTagPrefs() { meta.tagPrefs = I.configureTags(meta.tagPrefs); }
+function saveTags(msg) {
+  applyTagPrefs(); saveMeta();
+  if (msg) toast(msg);
+  renderSettings();
+}
+const tagPrefs = () => I.cleanTagPrefs(meta.tagPrefs);
+const isCore = (t) => I.CORE_TAGS.some(x => x.name === t);
+const isExtra = (t) => I.EXTRA_TAGS.some(x => x.name === t);
+const tidyWord = (w) => String(w || '').toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9' -]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30);
+function setTagOn(tag, on) {
+  const p = tagPrefs();
+  if (isCore(tag)) p.off = on ? p.off.filter(x => x !== tag) : p.off.concat(tag);
+  else if (isExtra(tag)) p.on = on ? p.on.concat(tag) : p.on.filter(x => x !== tag);
+  else return;
+  meta.tagPrefs = p;
+  if (!on && tagOpen === tag) tagOpen = null;
+  const ex = I.EXTRA_TAGS.find(x => x.name === tag);
+  saveTags(on ? `${tag} is on${ex && ex.takeFrom ? `. Those words no longer count as ${ex.takeFrom}` : ''}` : `${tag} is hidden. Turn it back on any time`);
+}
+function addTagWord(tag, word) {
+  const w = tidyWord(word);
+  if (w.length < 2) { toast('Type a word first'); return false; }
+  const p = tagPrefs();
+  p.words[tag] = [...new Set((p.words[tag] || []).concat(w))];
+  meta.tagPrefs = p;
+  applyTagPrefs(); saveMeta();
+  toast(`“${w}” now counts as ${tag}`);
+  return true;
+}
+function dropTagWord(tag, word) {
+  const p = tagPrefs();
+  p.words[tag] = (p.words[tag] || []).filter(x => x !== word);
+  meta.tagPrefs = p;
+  saveTags(`“${word}” no longer counts as ${tag}`);
+}
+function newTag(name, words) {
+  const n = String(name || '').replace(/[^A-Za-z0-9 &'-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20).replace(/^./, c => c.toUpperCase());
+  if (!n) { toast('Give the tag a name'); return; }
+  const p = tagPrefs();
+  const lower = n.toLowerCase();
+  const builtIn = I.CORE_TAGS.concat(I.EXTRA_TAGS).find(x => x.name.toLowerCase() === lower);
+  if (builtIn) { tagOpen = builtIn.name; setTagOn(builtIn.name, true); return; }
+  if (['reflection', 'other'].includes(lower) || p.custom.some(x => x.toLowerCase() === lower)) { toast(`You already have a ${n} tag`); return; }
+  if (p.custom.length >= 12) { toast('That is the most tags you can add'); return; }
+  p.custom.push(n);
+  const ws = (words || []).map(tidyWord).filter(w => w.length >= 2);
+  if (ws.length) p.words[n] = [...new Set(ws)];
+  meta.tagPrefs = p;
+  tagOpen = n;
+  saveTags(`Added the ${n} tag`);
+}
+function deleteTag(tag) {
+  const p = tagPrefs();
+  if (!p.custom.includes(tag)) return;
+  p.custom = p.custom.filter(x => x !== tag);
+  delete p.words[tag];
+  meta.tagPrefs = p;
+  // Take it off entries you tagged by hand; an entry left with nothing goes back to automatic.
+  let changed = false;
+  entries.forEach(e => {
+    if (Array.isArray(e.tags) && e.tags.includes(tag)) {
+      e.tags = e.tags.filter(x => x !== tag); changed = true;
+      if (!e.tags.length) delete e.tags;
+    }
+  });
+  if (changed) saveEntries();
+  if (tagOpen === tag) tagOpen = null;
+  saveTags(`Removed the ${tag} tag`);
+}
+function tagsCardHTML() {
+  const p = tagPrefs();
+  const chk = I.tagCheck(entries, todayKey(), 60);
+  const no = new Set(meta.tagNo || []);
+  const keyOf = (s) => s.kind === 'word' ? 'w:' + s.word : s.kind + ':' + s.tag;
+  const sugg = chk.suggestions.filter(s => !no.has(keyOf(s))).slice(0, 5);
+  const live = I.TAG_NAMES.filter(t => t !== 'Reflection' && t !== 'Other');
+  const options = '<option value="" selected disabled>Count it as…</option>' + live.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('') + '<option value="__new">Its own new tag</option>';
+  const suggHTML = chk.entries < 10
+    ? '<p class="muted small">After about 10 entries, Daily Voice suggests tag changes from what you actually talk about.</p>'
+    : `<div class="tagcheck">
+        <p class="small"><b>Tag check</b> <span class="muted">· last ${chk.days} days: ${chk.entries} entries, ${chk.untagged} with no tag</span></p>
+        ${sugg.length ? `<ul class="tagsugg">${sugg.map((s, i) => `<li><p class="small">${esc(s.text)}</p>
+          <div class="row end">
+            <button class="btn link" data-act="tagNo" data-key="${esc(keyOf(s))}">Not now</button>
+            ${s.kind === 'extra' ? `<button class="btn secondary" data-act="tagOn" data-tag="${esc(s.tag)}">Turn on ${esc(s.tag)}</button>`
+              : s.kind === 'hide' ? `<button class="btn secondary" data-act="tagOff" data-tag="${esc(s.tag)}">Hide ${esc(s.tag)}</button>`
+              : `<select id="tagTo${i}" aria-label="Which tag should “${esc(s.word)}” count as">${options}</select>
+                 <button class="btn secondary" data-act="tagSuggestWord" data-word="${esc(s.word)}" data-i="${i}">Add</button>`}
+          </div></li>`).join('')}</ul>` : '<p class="muted small">Your tags fit what you talk about. Nothing to change.</p>'}
+      </div>`;
+  const rows = live.map(t => {
+    const mine = p.words[t] || [];
+    const custom = p.custom.includes(t);
+    const sample = I.tagWords(t, 8);
+    const open = tagOpen === t;
+    return `<li class="tagrow${open ? ' open' : ''}">
+      <button class="tagname" data-act="tagOpen" data-tag="${esc(t)}" aria-expanded="${open}">
+        <span>${esc(t)}${custom ? ' <span class="muted small">(yours)</span>' : ''}</span>
+        <span class="muted small">${chk.counts[t] || 0} · ${open ? 'Close' : 'Edit'}</span></button>
+      ${open ? `<div class="tagedit">
+        ${sample.length ? `<p class="muted small">Listens for words like ${esc(sample.join(', '))}.</p>` : ''}
+        <p class="small">${mine.length ? 'Your words:' : custom ? 'Add the words that should count as this tag.' : 'Add your own words, like a project name or a sport.'}</p>
+        ${mine.length ? `<div class="chips">${mine.map(w => `<button class="chip" data-act="tagWordDrop" data-tag="${esc(t)}" data-word="${esc(w)}" aria-label="Stop counting ${esc(w)} as ${esc(t)}">${esc(w)} ✕</button>`).join('')}</div>` : ''}
+        <div class="row fixform">
+          <input type="text" id="tagWord" placeholder="Add a word" aria-label="Word that counts as ${esc(t)}" autocapitalize="off" maxlength="30">
+          <button class="btn secondary" data-act="tagWordAdd" data-tag="${esc(t)}">Add</button>
+        </div>
+        <div class="row end">${custom
+          ? `<button class="btn link" data-act="tagDelete" data-tag="${esc(t)}">Delete tag</button>`
+          : `<button class="btn link" data-act="tagOff" data-tag="${esc(t)}">Hide this tag</button>`}</div>
+      </div>` : ''}
+    </li>`;
+  }).join('');
+  const more = I.CORE_TAGS.map(x => x.name).filter(t => p.off.includes(t)).concat(I.EXTRA_TAGS.map(x => x.name).filter(t => !p.on.includes(t)));
+  return `<div class="card" id="tagsCard">
+    <h2>Tags</h2>
+    <p class="muted small">Each entry gets tags from the words you use. Keep the tags that fit your life and teach them your own words. Changes apply to all your entries, old and new.</p>
+    ${suggHTML}
+    <p class="small"><b>Your tags</b> <span class="muted">· entries in the last ${chk.days} days</span></p>
+    <ul class="tagrows">${rows}</ul>
+    ${more.length ? `<p class="small"><b>More tags</b></p><div class="chips">${more.map(t => {
+      const ex = I.EXTRA_TAGS.find(x => x.name === t);
+      return `<button class="chip" data-act="tagOn" data-tag="${esc(t)}" aria-label="Turn on ${esc(t)}${ex && ex.takeFrom ? `, split out of ${ex.takeFrom}` : ''}">+ ${esc(t)}</button>`;
+    }).join('')}</div>
+    <p class="muted small">Kids and Sports split out of Family and Exercise, so time with the kids and the games you play get their own place in Insights.</p>` : ''}
+    <p class="small"><b>Make your own</b></p>
+    <div class="row fixform tagnew">
+      <input type="text" id="tagNewName" placeholder="Tag name" aria-label="New tag name" maxlength="20">
+      <input type="text" id="tagNewWords" placeholder="Its words, like retro, sprint" aria-label="Words for the new tag" autocapitalize="off">
+      <button class="btn secondary" data-act="tagNew">Add</button>
+    </div>
+  </div>`;
+}
+
 function renderSettings() {
   $('#title').textContent = 'Settings';
   const standalone = window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
@@ -1968,7 +2127,17 @@ function renderSettings() {
         </div>
       </div>
       <p class="muted small">When you come back after 10 minutes or more, Daily Voice opens on Today with the mic at the top. A Shortcut, Back Tap or the Action button can open it in one tap: see the guide in the README.</p>
+      <div class="row">
+        <span>Ideas under the mic</span>
+        <div class="segs inline" role="group" aria-label="Show ideas of what to talk about under the mic">
+          <button class="seg${hintsOn() ? ' on' : ''}" data-act="setHints" data-v="1" aria-pressed="${hintsOn()}">On</button>
+          <button class="seg${!hintsOn() ? ' on' : ''}" data-act="setHints" data-v="0" aria-pressed="${!hintsOn()}">Off</button>
+        </div>
+      </div>
+      <p class="muted small">A short idea of what to talk about, picked from the time of day and what you haven't mentioned yet today. Tap it for another.</p>
     </div>
+
+    ${tagsCardHTML()}
 
     ${lookCardHTML()}
 
@@ -2229,6 +2398,52 @@ document.addEventListener('click', (ev) => {
     case 'dropFix':
       meta.fixes = fixesList().filter((f, i) => i !== Number(b.dataset.i)); saveMeta(); renderSettings();
       break;
+    case 'nextIdea': {
+      ideaTurn++;
+      const el = $('#ideaText');
+      const ideas = ideasFor(viewDate, entriesOn(viewDate));
+      if (el && ideas.length) el.textContent = ideas[ideaTurn % ideas.length];
+      break;
+    }
+    case 'setHints':
+      meta.hints = b.dataset.v === '1'; saveMeta(); renderSettings();
+      break;
+    case 'tagOpen':
+      tagOpen = tagOpen === b.dataset.tag ? null : b.dataset.tag; renderSettings();
+      break;
+    case 'tagOn':
+      setTagOn(b.dataset.tag, true);
+      break;
+    case 'tagOff':
+      setTagOn(b.dataset.tag, false);
+      break;
+    case 'tagWordAdd': {
+      const inp = $('#tagWord');
+      if (inp && addTagWord(b.dataset.tag, inp.value)) renderSettings();
+      break;
+    }
+    case 'tagWordDrop':
+      dropTagWord(b.dataset.tag, b.dataset.word);
+      break;
+    case 'tagSuggestWord': {
+      const sel = $('#tagTo' + b.dataset.i);
+      if (!sel) break;
+      if (!sel.value) { toast('Pick a tag first'); sel.focus(); break; }
+      if (sel.value === '__new') newTag(b.dataset.word, [b.dataset.word]);
+      else if (addTagWord(sel.value, b.dataset.word)) renderSettings();
+      break;
+    }
+    case 'tagNo':
+      meta.tagNo = [...new Set((meta.tagNo || []).concat(b.dataset.key))].slice(-100); saveMeta(); renderSettings();
+      break;
+    case 'tagNew': {
+      const n = $('#tagNewName'), w = $('#tagNewWords');
+      if (n) newTag(n.value, String(w ? w.value : '').split(','));
+      break;
+    }
+    case 'tagDelete':
+      deleteTag(b.dataset.tag);
+      break;
     case 'setCutoff':
       meta.cutoff = Number(b.dataset.v); saveMeta(); renderSettings();
       break;
@@ -2461,7 +2676,7 @@ document.addEventListener('click', (ev) => {
     case 'doWipe':
       entries = [];
       delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen; delete meta.liftSeen; delete meta.asked; delete meta.callbacks; delete meta.wrappedSeen; delete meta.missedSkip;
-      delete meta.intents; delete meta.intentSkip; delete meta.people; delete meta.peopleNo;
+      delete meta.intents; delete meta.intentSkip; delete meta.people; delete meta.peopleNo; delete meta.tagNo;
       wrapQ = null; followQ = null;
       saveMeta();
       saveEntries();
@@ -2560,6 +2775,7 @@ document.addEventListener('visibilitychange', () => {
   else {
     if (hiddenAt && quickOpen() && Date.now() - hiddenAt >= 10 * 60000 && currentTab !== 'today') quickCapture(false);
     hiddenAt = 0;
+    ideaTurn++;
     backToToday(); checkForUpdate();
   }
 });
@@ -2996,6 +3212,7 @@ function updatedToast() {
 
 // ---------- Start ----------
 loadJournal().then(() => {
+  applyTagPrefs();
   booted = true;
   lastToday = todayKey();
   lastFinal = isFinal(lastToday);

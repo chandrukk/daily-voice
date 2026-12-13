@@ -704,6 +704,80 @@ check(!overflow, 'no sideways scrolling');
   await ctx3.close();
 }
 
+// Ideas under the mic (F5) and your own tags (tag check in Settings)
+{
+  const ctx4 = await browser.newContext({ ...devices['iPhone 13'], colorScheme: process.env.DARK ? 'dark' : 'light' });
+  const pg = await ctx4.newPage();
+  pg.on('pageerror', e => errors.push(e.message));
+  pg.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  // A weekday afternoon, so "How did work go today?" fits when work hasn't come up.
+  const wd = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  while (wd.getDay() === 0 || wd.getDay() === 6) wd.setDate(wd.getDate() - 1);
+  const dayAt = (back, h) => new Date(wd.getFullYear(), wd.getMonth(), wd.getDate() - back, h, 0).toISOString();
+  await pg.clock.setFixedTime(new Date(wd.getFullYear(), wd.getMonth(), wd.getDate(), 14, 0));
+  const list = [];
+  for (let i = 1; i <= 12; i++) list.push({ id: `k${i}`, ts: dayAt(i, 8), text: 'Took the kids to school, then a long meeting at work.' });
+  for (let i = 1; i <= 4; i++) list.push({ id: `v${i}`, ts: dayAt(i, 18), text: 'Volunteered at the shelter with the dogs.' });
+  list.push({ id: 't0', ts: dayAt(0, 9), text: 'Did the laundry.' });
+  await pg.goto(base + 'manifest.webmanifest');
+  await pg.evaluate((e) => { localStorage.setItem('dv.entries', JSON.stringify(e)); localStorage.setItem('dv.meta', JSON.stringify({ lastBackup: new Date().toISOString(), intentOn: false, followUps: false, missedSkip: '' })); }, list);
+  await pg.goto(base);
+  await pg.waitForSelector('.recorder');
+  const idea1 = await pg.locator('#ideaText').innerText().catch(() => '');
+  check(idea1 === 'How are you feeling right now?', `F5: the first idea fits what's missing today: "${idea1}"`);
+  if (shots) await pg.screenshot({ path: `${shots}/mic-idea.png` });
+  await pg.click('#micIdea');
+  const idea2 = await pg.locator('#ideaText').innerText();
+  check(idea2 === 'How did work go today?' && idea2 !== idea1, `F5: tapping shows another idea: "${idea2}"`);
+  await pg.fill('#draft', 'Feeling good, work went fine.');
+  await pg.dispatchEvent('#draft', 'input');
+  await pg.click('#saveEntry');
+  const idea3 = await pg.locator('#ideaText').innerText();
+  check(idea3 !== 'How are you feeling right now?' && idea3 !== 'How did work go today?', `F5: after saving, ideas move on: "${idea3}"`);
+
+  // Tag check
+  await pg.click('.tabbar [data-tab="settings"]');
+  const chk = await pg.locator('.tagcheck').innerText();
+  check(/Kids came up in 12 entries/.test(chk), 'Tags: tag check suggests a Kids tag');
+  check(/“volunteered” came up in 4 entries/.test(chk), 'Tags: tag check spots a word in untagged entries');
+  if (shots) await pg.locator("#tagsCard").screenshot({ path: `${shots}/tags-check.png` });
+  await pg.click('.tagcheck [data-act="tagOn"][data-tag="Kids"]');
+  check(await pg.locator('.tagrows .tagname', { hasText: 'Kids' }).count() === 1, 'Tags: Kids turns on from the suggestion');
+  // Add "volunteered" as its own tag straight from the suggestion
+  const sugg = pg.locator('.tagsugg li', { hasText: 'volunteered' });
+  await sugg.locator('select').selectOption('__new');
+  await sugg.locator('[data-act="tagSuggestWord"]').click();
+  check(await pg.locator('.tagrows .tagname', { hasText: 'Volunteered' }).count() === 1, 'Tags: a word can become its own tag');
+  // Teach Work a word
+  await pg.click('.tagname[data-tag="Work"]');
+  await pg.fill('#tagWord', 'retro');
+  await pg.click('[data-act="tagWordAdd"][data-tag="Work"]');
+  check(await pg.locator('[data-act="tagWordDrop"][data-word="retro"]').count() === 1, 'Tags: your own word shows under the tag');
+  // Hide Learning
+  await pg.click('.tagname[data-tag="Learning"]');
+  await pg.click('[data-act="tagOff"][data-tag="Learning"]');
+  check(await pg.locator('.tagrows .tagname[data-tag="Learning"]').count() === 0 && await pg.locator('[data-act="tagOn"][data-tag="Learning"]').count() === 1, 'Tags: a hidden tag moves to More tags');
+  if (shots) await pg.locator("#tagsCard").screenshot({ path: `${shots}/tags-list.png` });
+  const ov = await pg.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  check(!ov, 'Tags: no sideways scrolling');
+
+  // Survives a reload, and the entries use the new tags
+  await pg.reload();
+  await pg.waitForSelector('.recorder');
+  await pg.click('.tabbar [data-tab="history"]');
+  await pg.selectOption('#fTag', 'Kids');
+  const kidsHits = await pg.locator('.entry').count();
+  check(kidsHits === 12, `Tags: History filter finds Kids entries after a reload (${kidsHits})`);
+  await pg.selectOption('#fTag', 'Volunteered');
+  check(await pg.locator('.entry').count() === 4, 'Tags: your own tag tags old entries too');
+  const opts = await pg.locator('#fTag option').allInnerTexts();
+  check(!opts.includes('Learning'), 'Tags: hidden tags leave the filter list');
+  // Backup carries the tag choices
+  const bk = await pg.evaluate(() => JSON.parse(backupJSON()).settings.tagPrefs);
+  check(bk && bk.on.includes('Kids') && bk.custom.includes('Volunteered') && bk.off.includes('Learning'), 'Tags: the backup file keeps your tag choices');
+  await ctx4.close();
+}
+
 check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 await browser.close();
 server.close();

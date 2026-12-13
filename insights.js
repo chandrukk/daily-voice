@@ -8,7 +8,7 @@
 
   // ---------- Tags ----------
   // Order matters only for display. Each tag is a list of word patterns (matched on word boundaries).
-  const TAGS = [
+  const CORE_TAGS = [
     { name: 'Work', words: ['work\\w*', 'job', 'office', 'meeting\\w*', 'boss', 'manager', 'client\\w*', 'project\\w*', 'deadline\\w*',
       'e-?mails?', 'report\\w*', 'presentation\\w*', 'team', 'colleague\\w*', 'co-?workers?', 'stand-?up', 'deploy\\w*', 'cod(e|ed|ing)',
       'interview\\w*', 'slack', 'jira', 'sprint', 'deck', 'spreadsheet\\w*', 'stakeholder\\w*', 'release\\w*', 'customer\\w*', 'shift'] },
@@ -36,9 +36,87 @@
     { name: 'Feelings', words: ['feel\\w*', 'felt', 'mood', 'happy', 'sad', 'stress\\w*', 'anxious', 'anxiety', 'grateful', 'thankful',
       'angry', 'upset', 'frustrat\\w*', 'lonely', 'excited', 'worried', 'overwhelm\\w*', 'proud', 'calm', 'motivated', 'emotional', 'cry\\w*', 'cried'] }
   ];
+  // Extra tags you can turn on in Settings. takeFrom moves those words out of a core tag, so
+  // "kids" lands in Kids instead of Family once Kids is on. Words shared with the core tag are
+  // written exactly the same way so they can be taken over.
+  const EXTRA_TAGS = [
+    { name: 'Kids', takeFrom: 'Family', words: ['kids?', 'son', 'daughter', 'children', 'child', 'baby', 'toddler', 'school', 'bus stop',
+      'sons', 'daughters', 'daycare', 'preschool', 'playground', 'playdate\\w*', 'diapers?', 'bedtime story'] },
+    { name: 'Sports', takeFrom: 'Exercise', words: ['tennis', 'pickleball', 'cricket', 'soccer', 'football', 'basketball', 'badminton',
+      'volleyball', 'golf', 'baseball', 'hockey', 'squash', 'table tennis', 'match(es)?', 'tournaments?', 'league', 'innings', 'scored'] },
+    { name: 'Travel', words: ['trips?', 'travel\\w*', 'flights?', 'flew', 'airport', 'hotel\\w*', 'road trip', 'pack(ed|ing)', 'luggage', 'passport'] },
+    { name: 'Money', words: ['budget\\w*', 'money', 'savings', 'invest\\w*', 'tax(es)?', 'expenses?', 'salary', 'mortgage', 'insurance',
+      'stocks?', 'credit card', 'loan'] },
+    { name: 'Hobbies', words: ['guitar', 'piano', 'music', 'sing(ing)?', 'paint(ed|ing)', 'drawing', 'drew', 'photograph\\w*', 'craft\\w*',
+      'knit\\w*', 'chess', 'puzzles?', 'lego', 'side project'] },
+    { name: 'Faith', words: ['temple', 'church', 'mosque', 'pray(ed|ing|er|ers)?', 'pooja', 'puja', 'worship\\w*', 'bible', 'gita'] }
+  ];
+  const RESERVED = ['Reflection', 'Other'];
+  // The live lists. They are changed in place by configureTags so everything holding them sees the change.
   // Reflection is only set by the evening wrap-up, never guessed.
-  const TAG_NAMES = TAGS.map(t => t.name).concat('Reflection', 'Other');
-  const TAG_RE = TAGS.map(t => ({ name: t.name, re: new RegExp('\\b(' + t.words.join('|') + ')\\b', 'i') }));
+  const TAG_NAMES = [];
+  const TAG_RE = [];
+  const memo = new Map(); // analyze() results, cleared when tags change
+  const reOf = (ws) => new RegExp('\\b(' + ws.join('|') + ')\\b', 'i');
+  // A word you typed, matched as itself (plus a plural).
+  const literal = (w) => w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(s|es)?';
+  const cleanWord = (w) => String(w || '').toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9' -]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30);
+  const cleanTagName = (n) => String(n || '').replace(/[^A-Za-z0-9 &'-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20)
+    .replace(/^./, c => c.toUpperCase());
+  const BUILT_IN = () => CORE_TAGS.concat(EXTRA_TAGS).map(t => t.name).concat(RESERVED);
+  // Your tag choices, tidied: { on: extra tags turned on, off: core tags turned off,
+  // custom: your own tag names, words: { tag: [your own words] } }.
+  function cleanTagPrefs(p) {
+    p = p && typeof p === 'object' ? p : {};
+    const names = (a, allowed) => [...new Set((Array.isArray(a) ? a : []).filter(x => allowed.includes(x)))];
+    const lower = BUILT_IN().map(x => x.toLowerCase());
+    const custom = [];
+    (Array.isArray(p.custom) ? p.custom : []).forEach(n => {
+      const c = cleanTagName(n);
+      if (c && !lower.includes(c.toLowerCase()) && !custom.some(x => x.toLowerCase() === c.toLowerCase()) && custom.length < 12) custom.push(c);
+    });
+    const known = CORE_TAGS.concat(EXTRA_TAGS).map(t => t.name).concat(custom);
+    const words = {};
+    if (p.words && typeof p.words === 'object') {
+      Object.keys(p.words).forEach(k => {
+        if (!known.includes(k) || !Array.isArray(p.words[k])) return;
+        const ws = [...new Set(p.words[k].map(cleanWord).filter(w => w.length >= 2))].slice(0, 40);
+        if (ws.length) words[k] = ws;
+      });
+    }
+    return { on: names(p.on, EXTRA_TAGS.map(t => t.name)), off: names(p.off, CORE_TAGS.map(t => t.name)), custom, words };
+  }
+  // Turns your tag choices into the live tag lists. Call with nothing for the defaults.
+  function configureTags(prefs) {
+    const p = cleanTagPrefs(prefs);
+    const extras = EXTRA_TAGS.filter(t => p.on.includes(t.name));
+    const order = [];
+    CORE_TAGS.forEach(t => {
+      if (!p.off.includes(t.name)) order.push(t);
+      extras.filter(x => x.takeFrom === t.name).forEach(x => order.push(x));
+    });
+    extras.filter(x => !x.takeFrom).forEach(x => order.push(x));
+    p.custom.forEach(n => order.push({ name: n, words: [] }));
+    const taken = {};
+    extras.forEach(x => { if (x.takeFrom) taken[x.takeFrom] = new Set(x.words); });
+    TAG_RE.length = 0;
+    order.forEach(t => {
+      const ws = t.words.filter(w => !(taken[t.name] && taken[t.name].has(w))).concat((p.words[t.name] || []).map(literal));
+      if (ws.length) TAG_RE.push({ name: t.name, re: reOf(ws) });
+    });
+    TAG_NAMES.length = 0;
+    order.forEach(t => TAG_NAMES.push(t.name));
+    RESERVED.forEach(n => TAG_NAMES.push(n));
+    memo.clear();
+    return p;
+  }
+  configureTags();
+  // A few plain words a tag listens for, for Settings.
+  function tagWords(name, n) {
+    const t = CORE_TAGS.concat(EXTRA_TAGS).find(x => x.name === name);
+    if (!t) return [];
+    return t.words.map(w => w.replace(/\\w\*/g, '').replace(/\?$/, '')).filter(w => /^[a-z ]+$/.test(w)).slice(0, n || 8);
+  }
 
   function autoTags(text) {
     const t = String(text || '');
@@ -324,7 +402,6 @@
 
   // ---------- Entries ----------
   // An entry may carry the user's own choices: e.tags (array) and e.mood (-2..2). Those win.
-  const memo = new Map();
   function analyze(e) {
     const key = e.id + '|' + e.text;
     let a = memo.get(key);
@@ -633,8 +710,9 @@
       [a.mood <= -1, 'low', 'What would help a little right now?'],
       [has('Work') && a.mood >= 1, 'work-high', 'What went well at work?'],
       [kids && a.mood >= 1, 'kids-high', 'What was the best moment with the kids?'],
-      [has('Family') && a.mood >= 1, 'family-high', 'What made that time together good?'],
+      [(has('Family') || has('Kids')) && a.mood >= 1, 'family-high', 'What made that time together good?'],
       [a.mood >= 1.5, 'high', 'What made it so good?'],
+      [has('Sports'), 'sports', 'How did the game go?'],
       [has('Exercise'), 'exercise', 'How did you feel afterwards?'],
       [has('Social'), 'social', 'What did you talk about?'],
       [has('Learning'), 'learning', "What's one thing you took away?"],
@@ -1081,7 +1159,90 @@
     return { ideas, line, lows: lows.length, rebounds: up.length, days: ideas.allDays || [] };
   }
 
-  const api = { rhythm, missedDays, dayMoods, weekdayMoods, sleepOf, moodWithoutSleep, sleepMood, liftIdeas, LIFTS, DAY_NAMES, words, stem, clauses, capFirst, isDup, trimTail, ROUTINE, IMPORTANT, KID_RE, MONTHS, WEEKDAYS, dayOf, yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+
+  // ---------- Tag check (Settings) ----------
+  // Looks at your recent entries and suggests tag changes: extra tags that would catch a lot,
+  // tags that never come up, and words that keep showing up in entries with no tag.
+  const COMMON = new Set();
+  ('about above after again against also always another anything around away back because been before being better big came come '
+    + 'could day days does doing done down each even ever every feel feeling felt first from gave gets getting give going gone good '
+    + 'got great have having here home into just keep kind know last later least left like little long look lot lots made make many '
+    + 'maybe more morning most much need never next nice night nothing now okay once only other over pretty quite really right said '
+    + 'same saw say says see seems should since some something still such sure take than thank that then there these they thing '
+    + 'things think this those though thought through time today told tomorrow tonight took tried trying very want wanted was way '
+    + 'week well went were what when where which while will with without would yeah year yesterday your afternoon evening finally '
+    + 'actually almost already bit busy couple early else enough everything fine get guess hard let makes might mine must new off '
+    + 'old own place put quick ready start started stuff talk talked tell them their yet gonna wanna kinda just also around until '
+    + 'again whole minutes hours hour half while lunch dinner breakfast').split(' ').forEach(w => COMMON.add(w));
+  function tagCheck(list, today, days) {
+    days = days || 60;
+    const from = addDays(today, -(days - 1));
+    const recent = (list || []).filter(e => { const d = dayOf(e); return d >= from && d <= today; });
+    const counts = {};
+    let untagged = 0;
+    const loose = [];
+    recent.forEach(e => {
+      const tags = analyze(e).tags;
+      tags.forEach(t => { counts[t] = (counts[t] || 0) + 1; });
+      if (tags.length === 1 && tags[0] === 'Other') { untagged++; loose.push(e); }
+    });
+    const suggestions = [];
+    if (recent.length >= 10) {
+      // Extra tags that would catch a fair share of what you talk about.
+      EXTRA_TAGS.filter(x => !TAG_NAMES.includes(x.name)).forEach(x => {
+        const re = reOf(x.words);
+        const n = recent.filter(e => re.test(e.text)).length;
+        if (n >= Math.max(3, Math.ceil(recent.length * 0.08))) {
+          const from = x.takeFrom && TAG_NAMES.includes(x.takeFrom) ? x.takeFrom : '';
+          suggestions.push({ kind: 'extra', tag: x.name, n, from,
+            text: from ? `${x.name} came up in ${n} entries. Give it its own tag instead of counting it as ${from}.`
+              : `${x.name} came up in ${n} entries. Turn on a ${x.name} tag?` });
+        }
+      });
+      // Words that keep showing up in entries with no tag.
+      const wc = {}, seenIn = {};
+      loose.forEach(e => new Set(words(e.text).filter(w => w.length >= 4 && !/'/.test(w) && !COMMON.has(w) && MOOD_WORDS[w] == null))
+        .forEach(w => { wc[w] = (wc[w] || 0) + 1; seenIn[w] = (seenIn[w] || '') + e.id + ','; }));
+      // One word per group of entries: "volunteered at the shelter with the dogs" gives one suggestion, not three.
+      const groups = new Set();
+      Object.keys(wc).filter(w => wc[w] >= 3).sort((a, b) => wc[b] - wc[a] || b.length - a.length || a.localeCompare(b))
+        .filter(w => !groups.has(seenIn[w]) && groups.add(seenIn[w])).slice(0, 4)
+        .forEach(w => suggestions.push({ kind: 'word', word: w, n: wc[w], text: `“${w}” came up in ${wc[w]} entries with no tag.` }));
+    }
+    if (recent.length >= 20) {
+      // Core tags that never came up: offer to hide them so the lists stay short.
+      CORE_TAGS.map(t => t.name).filter(t => TAG_NAMES.includes(t) && !counts[t])
+        .forEach(t => suggestions.push({ kind: 'hide', tag: t, text: `${t} hasn't come up in ${days} days. Hide it to keep your tag lists short?` }));
+    }
+    return { days, entries: recent.length, untagged, counts, suggestions };
+  }
+
+  // ---------- Ideas under the mic (F5) ----------
+  // A short list of things to talk about, best fit first: what's missing from today, then the time of day.
+  const PROMPTS = {
+    morning: ["What's the plan for today?", 'How did you sleep?', "What's one thing you want to get done today?", "How's your energy this morning?"],
+    day: ['What have you got done so far?', "How's your energy right now?", 'Anything on your mind?', "What's taking most of your time today?",
+      "What's one thing that went well so far?"],
+    evening: ['What was the best part of today?', 'What did you get done today?', 'How did the day feel overall?',
+      'Anything you want to remember from today?', 'What could have gone better today?'],
+    past: ['What do you remember about that day?', 'What did you get done that day?', 'How did that day feel?', 'Who were you with that day?']
+  };
+  function micPrompts(todayList, hour, weekday, past) {
+    if (past) return PROMPTS.past.slice();
+    const list = todayList || [];
+    const all = list.map(analyze);
+    const has = (t) => all.some(a => a.tags.includes(t));
+    const out = [];
+    const part = hour >= 4 && hour < 12 ? 'morning' : hour < 17 && hour >= 12 ? 'day' : 'evening';
+    if (list.length && all.every(a => a.raw === 0)) out.push('How are you feeling right now?');
+    if (weekday >= 1 && weekday <= 5 && hour >= 12 && hour < 20 && TAG_NAMES.includes('Work') && !has('Work')) out.push('How did work go today?');
+    if (part === 'evening' && !has('Family') && !has('Kids') && TAG_NAMES.includes('Family')) out.push('Any time with the family today?');
+    if (part === 'evening' && !has('Exercise') && !has('Sports')) out.push('Did you get a chance to move today?');
+    PROMPTS[part].forEach(q => out.push(q));
+    return [...new Set(out)];
+  }
+
+  const api = { configureTags, cleanTagPrefs, tagWords, tagCheck, micPrompts, EXTRA_TAGS, CORE_TAGS, rhythm, missedDays, dayMoods, weekdayMoods, sleepOf, moodWithoutSleep, sleepMood, liftIdeas, LIFTS, DAY_NAMES, words, stem, clauses, capFirst, isDup, trimTail, ROUTINE, IMPORTANT, KID_RE, MONTHS, WEEKDAYS, dayOf, yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
     periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Insights = api;
