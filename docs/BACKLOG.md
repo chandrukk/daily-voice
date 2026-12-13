@@ -1,12 +1,14 @@
 # Daily Voice backlog: insights, summaries and next improvements
 
-_Last updated 12 Dec 2026 (a better day video built)._
+_Last updated 13 Dec 2026 (ideas under the mic and your own tags built; catch-up added; F9 status corrected)._
 
 **Status:** Chandru picked R1 and R2, then the stick-figure day video (Epic G). All three are **built** in this PR. R3 (AI summaries) and R4 (deeper insights) are parked for later. On 1 Dec, after a day of real use, Chandru's fixes (Epic H) and Claude's top 3 next-level ideas (Epic I) were added, and Chandru said go for all six, on the phone with no AI. Both epics are **built** (see "How it was built" under each).
 
 **7 Dec 2026:** after a week of daily use, Chandru asked for a better Insights tab (a mood view that explains itself, and top 5 life themes instead of routine like "took a bath") and for the recap videos to be easy to find. That is **Epic J, built** in this PR. Two expert reviews of the market's best journaling and mood apps produced **Epic K**, a prioritized list of new ideas adapted to Daily Voice. Later on 7 Dec Chandru approved the top 5 (K1 to K5): **built** in the next PR, with a full QA pass. K6 to K15 stay **pending**.
 
 **7 Dec 2026, next batch:** after trying the app that morning, Chandru approved the next five significant items plus one add-on, all on the phone with no AI: **F2** bigger storage (IndexedDB), **K8** Ask your journal (also covers E1), **K7** People, **K10** Theme threads, **K11** Morning intention, and **sharing Year Wrapped as a picture**. All **built** in one PR, with a full QA pass (see "How the next batch was built" under Epic K). Still pending: K6, K9, K12, K13, K14, F4. Parked: K15 / Epic C (anything that sends text off the phone).
+
+**11 to 13 Dec 2026:** **F13** catch up on missed days (PR #14) and **Epic L** a better day video (PRs #15 and #16) are built. On 13 Dec Chandru picked **F5** ideas under the mic and **F14** a tag check with your own tags: built in one PR with a QA pass. **F9** ("yesterday I…" in what you say) was wrongly marked built and is back to pending; Chandru declined it for now on 11 Dec. Still pending: **K9/F10** app lock. Parked: **Epic C / K15 / E2** (anything that sends text off the phone).
 
 **8 Dec 2026, everyday extras:** Chandru approved the next five, all on the phone with no AI: **F4** quick capture, **K6** forgiving streak, **K12** best day of the week, **K13** lift ideas on rough days and **K14** sleep as a factor. All **built** in one PR with a QA pass (see "How the everyday extras were built" under Epic K). The optional Face ID lock (**K9**) was offered and stays **pending** until Chandru decides.
 
@@ -407,14 +409,20 @@ From a review of v1 (code, QA report and iPhone behaviour):
 | F2 | Move storage from localStorage to IndexedDB, with an automatic one-time migration | Room for years of entries plus saved digests; localStorage is about 5 MB | M | ✅ (next batch) |
 | F3 | Undo after delete (toast with Undo for 5 seconds) | Delete is permanent today; one wrong tap loses an entry | S | ✅ |
 | F4 | Quick capture link: `?new=1` opens straight to the text box, and a README guide for an iPhone Shortcut / Back Tap / Action button to launch it | Fewer taps between the thought and the save | S | ✅ |
-| F5 | Guided prompts under the mic that rotate ("What did you get done?", "How's your energy?", "Anything on your mind?") | Better input means better summaries and patterns | S | ⏳ (see K2) |
+| F5 | Guided prompts under the mic that rotate ("What did you get done?", "How's your energy?", "Anything on your mind?") | Better input means better summaries and patterns | S | ✅ (13 Dec) |
 | F6 | History filters: by tag, mood and date range | Search is text only today | M | ✅ |
 | F7 | Richer CSV: add tags, mood score, mood label, things done; plus a starter Jupyter notebook in `analysis/` | You like to analyze in Python; this makes it a 5-minute job | S | ✅ |
 | F8 | Backup reminder upgrade: show "Last backup: 3 days ago" quietly in Settings and on the Day card, not only once it's overdue | The 7-day banner works, but you can't see how safe you are until it fires | S | ✅ (K5 backup line on Today, plus Settings) |
-| F9 | "Said yesterday" handling: if I say "yesterday I…", offer to file it under yesterday | Entries often describe earlier events | S | ✅ (PR #7) |
+| F9 | "Said yesterday" handling: if I say "yesterday I…", offer to file it under yesterday | Entries often describe earlier events | S | ⏳ Not built. PR #7 only files an entry on the day you're viewing and fixes misfiled ones; it doesn't read "yesterday" from what you say. Declined for now on 11 Dec |
 | F10 | Optional app lock with Face ID (passkey-based local lock) | Journal is private and the phone may be shared | M | ⏳ (see K9) |
 | F11 | Automated test suite in the repo (the QA thread's Playwright scripts with the fake speech engine) run on each PR by GitHub Actions | The insight logic is easy to break silently; tests make every change safer | M | ✅ |
 | F12 | Self-updating app: version number in Settings, a check each time the app opens, auto-refresh when idle, otherwise a "New version ready · Update now" bar | On iPhone a home-screen app is resumed, not restarted, so Chandru kept seeing an old version after PR 9 and PR 10 (7 Dec) | S | ✅ |
+| F13 | Catch up on missed days: a card at the top of Today naming missed days from the last week (one tap each, "Not now" for today), and Today / Yesterday / Pick a date chips above the mic, with a "Saved to …" toast | Recording two missed days meant scrolling to the day arrows (11 Dec) | S | ✅ (PR #14) |
+| F14 | Tag check and your own tags: a Tags card in Settings to hide tags, add your own words to a tag, turn on extra tags (Kids and Sports split out of Family and Exercise; Travel, Money, Hobbies, Faith) and make your own. A tag check looks at the last 60 days and suggests changes: an extra tag that would catch a lot, a word that keeps showing up in entries with no tag, a tag that never comes up | Answers open question 2: the starting tag list was never checked against real use (13 Dec) | M | ✅ (13 Dec) |
+
+**How F5 and F14 were built (13 Dec 2026):**
+- **Ideas under the mic (F5):** a 💡 line under the mic, picked first from what's missing today (no feelings yet: "How are you feeling right now?"; a weekday afternoon with no work: "How did work go today?"; an evening with no family or exercise), then from the time of day. Tap it for another; it moves on after each save and when you come back to the app. A past day gets "What do you remember about that day?". Settings → Ideas under the mic turns it off (the old one-line hint comes back). `Insights.micPrompts`.
+- **Tags (F14):** `Insights.configureTags(meta.tagPrefs)` rebuilds the live tag list in place (`{ on, off, custom, words }`), so all entries, old and new, use the new tags; tags you set by hand on an entry are kept. `Insights.tagCheck` makes the suggestions, with one suggestion per group of entries and "Not now" remembered in `meta.tagNo`. Tag choices and the ideas switch are saved in backups. Deleting your own tag takes it off entries you tagged by hand.
 
 ## 4. Recommended build order
 
@@ -429,15 +437,17 @@ From a review of v1 (code, QA report and iPhone behaviour):
 | **R2.9 Best-of-market top 5** ✅ built | K1 Year Wrapped, K2 One more question, K3 mood patterns, K4 callbacks, K5 data safety | Chandru approved 7 Dec; December timing for the year recap | About 1 day |
 | **R2.10 Next batch** ✅ built | F2 bigger storage, K8 Ask your journal (E1), K7 People, K10 Theme threads, K11 Morning intention, share Wrapped as a picture | Chandru approved 7 Dec after a morning of use | About 1 day |
 | **R2.12 A better day video** ✅ built | L1 to L8 | Chandru chose all 8 on 12 Dec | About 1 day |
+| **R2.13 Catch up on missed days** ✅ built | F13 | Chandru found filling in missed days hard (11 Dec) | About half a day |
+| **R2.14 Ideas and tags** ✅ built | F5 ideas under the mic, F14 tag check and your own tags | Chandru picked these two first on 13 Dec; app lock comes later | About 1 day |
 | **R2.11 Everyday extras** ✅ (K9 ⏳) | K6 forgiving streak, F4 quick capture, K12 best day of the week, K13 lift ideas on rough days, K14 sleep as a factor built 8 Dec 2026; K9 app lock still waiting on Chandru | Smaller everyday value and privacy | About 1 week |
 | **R3. AI summaries (opt-in)** | C0, C1, C2, C3, then AI headlines for D1/D2 | Upgrades the words once the structure works; you decide on the privacy trade-off | 1 week |
-| **R4. Deeper insights** | E2 (needs Epic C), F10/K9, B5, K12 to K14 | Patterns need months of data to be meaningful; storage move before the year view | 2 to 3 weeks |
+| **R4. Deeper insights** | E2 (needs Epic C), F10/K9 app lock (next up), F9 "yesterday I…" (declined for now) | Patterns need months of data to be meaningful; storage move before the year view | 2 to 3 weeks |
 
-Quick wins that can go into any release: F3 (undo delete), F4 (quick capture), F5 (guided prompts).
+Quick wins that can go into any release: F3 (undo delete), F4 (quick capture), F5 (guided prompts), all built.
 
 ## 5. Open questions for Chandru
 
-Answered: R1 and R2 first, then the day video; R3 and R4 later. Week start defaults to Monday and can be changed in Settings. Summaries are written without "I" or "you" ("A full day, mostly work…").
+Answered: tags (question 2) are now yours to shape in Settings → Tags, with suggestions from your own entries (13 Dec). R1 and R2 first, then the day video; R3 and R4 later. Week start defaults to Monday and can be changed in Settings. Summaries are written without "I" or "you" ("A full day, mostly work…").
 
 1. **AI summaries (for R3, later):** are you comfortable sending a day's journal text to Anthropic's API with your own key (option C), or should we stay fully on-device plus Copy for Claude?
 2. **Tags:** is the starting list right (Work, Chores, Exercise, Health, Family, Social, Food, Errands, Learning, Rest, Mood)? Anything specific to your life to add, like a project name or hobby?
