@@ -1,6 +1,6 @@
 # Daily Voice backlog: insights, summaries and next improvements
 
-_Last updated 13 Dec 2026 (ideas under the mic and your own tags built; catch-up added; F9 status corrected)._
+_Last updated 14 Dec 2026 (Epic M: the ✨ Cartoon day video, beside the stick one)._
 
 **Status:** Chandru picked R1 and R2, then the stick-figure day video (Epic G). All three are **built** in this PR. R3 (AI summaries) and R4 (deeper insights) are parked for later. On 1 Dec, after a day of real use, Chandru's fixes (Epic H) and Claude's top 3 next-level ideas (Epic I) were added, and Chandru said go for all six, on the phone with no AI. Both epics are **built** (see "How it was built" under each).
 
@@ -9,6 +9,8 @@ _Last updated 13 Dec 2026 (ideas under the mic and your own tags built; catch-up
 **7 Dec 2026, next batch:** after trying the app that morning, Chandru approved the next five significant items plus one add-on, all on the phone with no AI: **F2** bigger storage (IndexedDB), **K8** Ask your journal (also covers E1), **K7** People, **K10** Theme threads, **K11** Morning intention, and **sharing Year Wrapped as a picture**. All **built** in one PR, with a full QA pass (see "How the next batch was built" under Epic K). Still pending: K6, K9, K12, K13, K14, F4. Parked: K15 / Epic C (anything that sends text off the phone).
 
 **11 to 13 Dec 2026:** **F13** catch up on missed days (PR #14) and **Epic L** a better day video (PRs #15 and #16) are built. On 13 Dec Chandru picked **F5** ideas under the mic and **F14** a tag check with your own tags: built in one PR with a QA pass. **F9** ("yesterday I…" in what you say) was wrongly marked built and is back to pending; Chandru declined it for now on 11 Dec. Still pending: **K9/F10** app lock. Parked: **Epic C / K15 / E2** (anything that sends text off the phone).
+
+**14 Dec 2026:** Chandru asked whether the app could make AI-quality videos (like Sora or Veo) with avatars of him and the kids, keeping the stick video. Claude can't generate video, and the paid services would need an API key, a small backend and uploading the kids' photos. Chandru chose the **free middle ground**: **Epic M**, a second, richer **✨ Cartoon** day video made entirely on the phone. **Built** in one PR with a QA pass.
 
 **8 Dec 2026, everyday extras:** Chandru approved the next five, all on the phone with no AI: **F4** quick capture, **K6** forgiving streak, **K12** best day of the week, **K13** lift ideas on rough days and **K14** sleep as a factor. All **built** in one PR with a QA pass (see "How the everyday extras were built" under Epic K). The optional Face ID lock (**K9**) was offered and stays **pending** until Chandru decides.
 
@@ -253,6 +255,22 @@ Chandru, 12 Dec: the app is really good, but the video "can be made better". Cla
 | L8 | **Sharing** | A **15 s** cut (top 3 only), a **🖼 Cover** picture to share with the video, and **🔒 Private** mode: scene labels instead of your words, no names, no line of the day. Private is remembered. | ✅ |
 
 Notes: the full day video is now about 35 seconds (30 of scenes plus the ending). The style is saved in backups (settings.look, reelVibe, reelPriv) and restored when this phone has none set.
+
+### Epic M: ✨ Cartoon day video (built 14 Dec 2026)
+
+Chandru, 14 Dec: keep the stick-figure video and add a much richer one, with avatars of him and the kids, without paying for an AI video service. Everything is drawn on the phone; no photos and no text leave it.
+
+| # | Story | Acceptance criteria | Status |
+| --- | --- | --- | --- |
+| M1 | **Pick Stick figures or ✨ Cartoon** | The video box has a **Stick figures / ✨ Cartoon** switch above the vibes. The choice is remembered and saved in backups (settings.reelKind). Same timeline, music, vibes, 15 s cut, Private mode, Cover and Save as the stick video. Day, week, month and year videos all work. The stick video itself is unchanged. | ✅ |
+| M2 | **Illustrated avatars of you and your people** | Flat, outlined cartoon people with faces that blink, laugh, talk and frown, hair, clothes, shoes and props. Kids have kid proportions. 25+ poses (wave, cheer, run, spike, swing, lift, sit, pray, dance, bow…). | ✅ |
+| M3 | **Your cartoon cast in Settings** | **Your cartoon cast** card: you plus each person from People, with skin tone (6), hair (8 styles), hair color (5), outfit (9), glasses, beard and adult/kid, and a live preview. Starts from your stick figure's look and each person's relation (a daughter starts as a kid with a ponytail). Saved in backups (settings.avatars). | ✅ |
+| M4 | **Scenes that match what you said** | 46 activities, each with its own set and action: volleyball, cricket, soccer, basketball, tennis/pickleball, badminton, baseball, golf, swimming, cycling, running, hiking, gym, yoga, dance, music practice, party, prayer, trip, doctor, sick day, nap, getting ready, homework, reading, gaming, play time, movie time, cooking, meals, eating out, coffee, dishes, laundry, cleaning, gardening, shopping, school pickup, school run, driving, meetings, phone calls, desk work, playground, beach, walk (with the dog), plus rough-patch rain and good-vibes sun. "Played volleyball with my younger kid" shows a beach volleyball court with you and a kid, not cricket. Watching a match on TV is movie time. | ✅ |
+| M5 | **People show up without setup** | Anyone you mention ("my younger kid", "my wife", "the kids", "friends") joins that scene even before you add them in People; People you added use their saved looks and name tags. | ✅ |
+| M6 | **A richer picture** | Parallax sets (sky, far, middle, front layers) with the sky and light following the time of each update (sunrise, day, sunset, night with stars), drifting clouds, and a camera move per scene (push in, pull out, pans, drift, tracking for runs and rides). Crossfades between parts. Title with the whole cast waving, chapter cards over a landscape, line of the day on a park bench in a speech bubble, top 3 cards with activity icons, and a curtain-call ending with confetti. | ✅ |
+| M7 | **Captions and music** | Activity chip and a joke card on top (5 jokes per activity, rotated by date), your words revealed word by word at the bottom with the time. A warmer soundtrack: a soft pad and a music-box line on top of the mood-picked track. | ✅ |
+
+Notes: code is in `cartoon.js` (window.Cartoon), which builds on the plan from `reel.js`. reel.js gained four small hooks that leave the stick video as it was: `opts.kindOf` and `opts.textScene` for planning, `plan.draw` / `plan.drawCover` for drawing, `plan.rich` for the extra music layer. Frame check: `node tests/cartoon-frames.mjs <outdir>`. Ruled out for now: photoreal or AI video (paid service, backend and uploading photos), spoken narration (iPhone can't record its own voice into the video).
 
 ### Epic H: Fixes from the first full day of use (built)
 
