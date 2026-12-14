@@ -504,6 +504,38 @@
       const t = e.top3.filter(x => typeof x === 'string' && x.trim()).map(x => capFirst(x.trim().replace(/[.\s]+$/, '').slice(0, 80))).filter(Boolean).slice(0, 3);
       if (t.length) out.top3 = t;
     }
+    // Your fixes to the "Done so far" list: fix = { key of the automatic item: your wording },
+    // drop = keys you took out, add = things you added. Keyed by the automatic item, so a summary
+    // that is worked out again after a new entry still finds and keeps your changes.
+    if (e.items && typeof e.items === 'object') {
+      const it = e.items, items = {};
+      const line = (x) => capFirst(String(x).trim().replace(/\s+/g, ' ').replace(/[.\s]+$/, '').slice(0, 80));
+      if (it.fix && typeof it.fix === 'object') {
+        const fix = {};
+        Object.entries(it.fix).forEach(([k, v]) => { if (k && typeof v === 'string' && v.trim()) fix[k] = line(v); });
+        if (Object.keys(fix).length) items.fix = fix;
+      }
+      if (Array.isArray(it.drop)) {
+        const drop = [...new Set(it.drop.filter(k => typeof k === 'string' && k))].slice(0, 60);
+        if (drop.length) items.drop = drop;
+      }
+      if (Array.isArray(it.add)) {
+        const add = it.add.filter(x => typeof x === 'string' && x.trim()).map(line).filter(Boolean).slice(0, 12);
+        if (add.length) items.add = add;
+      }
+      if (Object.keys(items).length) out.items = items;
+    }
+    return out;
+  }
+
+  // Put your fixes on a list of automatic items: drop the ones you took out, use your wording, add yours.
+  function fixItems(items, fixes) {
+    if (!fixes) return items.slice();
+    const drop = new Set(fixes.drop || []), fix = fixes.fix || {};
+    const out = [], seen = new Set();
+    const put = (t) => { const k = itemKey(t); if (t && !seen.has(k)) { seen.add(k); out.push(t); } };
+    items.forEach(t => { const k = itemKey(t); if (!drop.has(k)) put(fix[k] || t); });
+    (fixes.add || []).forEach(put);
     return out;
   }
 
@@ -516,28 +548,40 @@
     const series = analyzed.map(a => a.mood);
     const avg = series.reduce((s, v) => s + v, 0) / series.length;
     const wordsTotal = analyzed.reduce((s, a) => s + a.words, 0);
-    const top3 = topThree(list, opts.pins, opts.extra);
-    const items = [];
+    const edit = cleanEdit(opts.edit);
+    const autoItems = [];
     const seen = new Set();
-    analyzed.forEach(a => a.items.forEach(i => { const k = itemKey(i); if (!seen.has(k)) { seen.add(k); items.push(i); } }));
-    (opts.extra || []).forEach(x => { const k = itemKey(x.text); if (!seen.has(k)) { seen.add(k); items.push(x.text); } });
+    analyzed.forEach(a => a.items.forEach(i => { const k = itemKey(i); if (!seen.has(k)) { seen.add(k); autoItems.push(i); } }));
+    (opts.extra || []).forEach(x => { const k = itemKey(x.text); if (!seen.has(k)) { seen.add(k); autoItems.push(x.text); } });
+    const items = fixItems(autoItems, edit.items);
+    let top3 = topThree(list, opts.pins, opts.extra);
+    if (edit.items) {
+      // The automatic top 3 follows your list fixes: your wording, nothing you took out, gaps filled from your list.
+      const fixes = edit.items, drop = new Set(fixes.drop || []), fix = fixes.fix || {};
+      top3 = top3.filter(t => t.pinned || !drop.has(itemKey(t.text)))
+        .map(t => (!t.pinned && fix[itemKey(t.text)] ? Object.assign({}, t, { text: fix[itemKey(t.text)] }) : t));
+      const have = new Set(top3.map(t => itemKey(t.text)));
+      for (const i of items) {
+        if (top3.length >= 3) break;
+        if (!have.has(itemKey(i))) { top3.push({ text: i, why: 'on your list', pinned: false }); have.add(itemKey(i)); }
+      }
+    }
 
     // Crisp summary, built from the pieces above.
     const size = list.length >= 6 || wordsTotal >= 250 ? 'A full day' : list.length >= 3 ? 'A steady day' : 'A quiet day';
     const themeTags = tags.filter(t => !['Other', 'Feelings'].includes(t.tag)).slice(0, 3).map(t => t.tag.toLowerCase());
     const s1 = themeTags.length ? `${size}, mostly ${listJoin(themeTags)}.` : `${size}.`;
     const s2 = moodArcText(series);
-    // Your own words win: opts.edit = { summary?, top3?: [text, text, text] } from editing the card.
-    const edit = cleanEdit(opts.edit);
+    // Your own words win: opts.edit = { summary?, top3?: [text, text, text], items? } from editing the card.
     const finalTop = edit.top3 ? edit.top3.map(text => ({ text, why: 'your words', pinned: false, edited: true })) : top3;
     const s3 = finalTop.length ? `Main things: ${listJoin(finalTop.map(t => lower(t.text)))}.` : '';
     return {
       day: dayOf(list[0]), count: list.length, words: wordsTotal,
       first: list[0].ts, last: list[list.length - 1].ts,
       tags, mood: { avg, start: series[0], end: series[series.length - 1], series },
-      items, top3: finalTop, autoTop3: top3,
+      items, autoItems, top3: finalTop, autoTop3: top3,
       summary: edit.summary || [s1, s2, s3].filter(Boolean).join(' '),
-      edited: { summary: !!edit.summary, top3: !!edit.top3 },
+      edited: { summary: !!edit.summary, top3: !!edit.top3, items: !!edit.items },
       enough: list.length >= 2
     };
   }
@@ -1242,7 +1286,7 @@
     return [...new Set(out)];
   }
 
-  const api = { configureTags, cleanTagPrefs, tagWords, tagCheck, micPrompts, EXTRA_TAGS, CORE_TAGS, rhythm, missedDays, dayMoods, weekdayMoods, sleepOf, moodWithoutSleep, sleepMood, liftIdeas, LIFTS, DAY_NAMES, words, stem, clauses, capFirst, isDup, trimTail, ROUTINE, IMPORTANT, KID_RE, MONTHS, WEEKDAYS, dayOf, yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
+  const api = { configureTags, cleanTagPrefs, tagWords, tagCheck, micPrompts, EXTRA_TAGS, CORE_TAGS, rhythm, missedDays, dayMoods, weekdayMoods, sleepOf, moodWithoutSleep, sleepMood, liftIdeas, LIFTS, DAY_NAMES, words, stem, clauses, capFirst, isDup, trimTail, ROUTINE, IMPORTANT, KID_RE, MONTHS, WEEKDAYS, dayOf, yearWrapped, followUp, futureMentions, lifeThemes, moodLinks, hoursIn, THEMES, cleanEdit, fixItems, openLoops, makesSense, loopClosedBy, applyFixes, findFix, tagSentence, TAG_NAMES, MOOD_LABELS, autoTags, moodRaw, moodScore, moodLabel, thingsDone, analyze, dayDigest, topThree,
     periodRange, shiftPeriod, periodDigest, claudePrompt, itemKey, dateKey, parseKey, addDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Insights = api;

@@ -522,3 +522,7 @@ ul.plain li { margin: 2px 0; }
 .tagnew { flex-wrap: wrap; }
 .tagnew #tagNewName { flex-basis: 100%; }
 .tagsugg .btn { white-space: nowrap; }
+.sfrow { display: flex; align-items: center; gap: 4px; }
+.sfrow .top3in { flex: 1; }
+.sfrow .sfclear { padding: 6px 10px; min-width: 40px; }
+.sfrow.gone .top3in { opacity: .45; text-decoration: line-through; }

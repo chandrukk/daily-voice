@@ -341,3 +341,36 @@ test('year wrapped: numbers, persona and quotes', () => {
   assert.equal(w.quotes.length, 1);
   assert.equal(I.yearWrapped([], '2026-06-01'), null);
 });
+
+test('fixes to the done-so-far list stay when the day is worked out again with a new entry', () => {
+  const at = (h) => new Date(2026, 11, 14, h).toISOString();
+  const list = [
+    { id: 'f1', ts: at(8), text: 'Took the kids to the bus stop. Went to the gym.' },
+    { id: 'f2', ts: at(12), text: 'Had a long call with the client about the launch.' }
+  ];
+  const auto = I.dayDigest(list);
+  const gym = auto.items.find(t => /gym/i.test(t));
+  const bus = auto.items.find(t => /bus/i.test(t));
+  assert.ok(gym && bus, auto.items.join(' | '));
+  const edit = { items: { fix: { [I.itemKey(gym)]: 'Leg day at the gym' }, drop: [I.itemKey(bus)], add: ['Booked the dentist'] } };
+  const d = I.dayDigest(list, { edit });
+  assert.ok(d.items.includes('Leg day at the gym'));
+  assert.ok(!d.items.some(t => /bus/i.test(t)));
+  assert.ok(d.items.includes('Booked the dentist'));
+  assert.ok(d.edited.items);
+  // A new entry later in the day: the list grows and your fixes are still there.
+  const more = list.concat({ id: 'f3', ts: at(18), text: 'Cooked dinner for the family.' });
+  const d2 = I.dayDigest(more, { edit });
+  assert.ok(d2.items.includes('Leg day at the gym'));
+  assert.ok(!d2.items.some(t => /bus/i.test(t)));
+  assert.ok(d2.items.some(t => /cooked dinner/i.test(t)));
+  // The evening top 3 follows the fixes too.
+  assert.ok(!d2.top3.some(t => /bus/i.test(t.text)), d2.top3.map(t => t.text).join(' | '));
+  assert.ok(!d2.top3.some(t => t.text === gym));
+});
+
+test('cleanEdit keeps list fixes and drops junk', () => {
+  const c = I.cleanEdit({ items: { fix: { 'went gym': '  leg day. ', bad: 3 }, drop: ['x', 'x', 7], add: ['', 'booked dentist.'] } });
+  assert.deepEqual(c, { items: { fix: { 'went gym': 'Leg day' }, drop: ['x'], add: ['Booked dentist'] } });
+  assert.deepEqual(I.cleanEdit({ items: { fix: {}, drop: [], add: [] } }), {});
+});
