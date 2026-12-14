@@ -342,6 +342,32 @@ if (!process.env.SKIP_RECORD) {
   await page.waitForTimeout(1500);
   check(!/without sound/.test(await page.locator('#reelStatus').innerText()), 'no "without sound" warning after saving');
 }
+// The cartoon day video sits beside the stick one: same plan, drawn with avatars, sets and camera moves.
+await page.click('[data-act="reelKind"][data-v="cartoon"]');
+check(/^Cartoon: \d+ scenes? from your day/.test(await reelStatus()), 'Cartoon video plans from the same day');
+check((await page.evaluate(() => __dvGet('dv.meta'))).reelKind === 'cartoon', 'the Cartoon choice is remembered');
+check(await page.locator('[data-act="reelKind"][data-v="cartoon"][aria-pressed="true"]').count() === 1, 'Cartoon button shows it is on');
+await page.click('[data-act="reelPlay"]');
+await page.waitForTimeout(4500);
+const painted = await page.evaluate(() => { const c = document.getElementById('reelCanvas'); const d = c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data; return d[3] > 0; });
+check(painted, 'Cartoon video plays');
+if (shots) await page.screenshot({ path: `${shots}/cartoon-reel.png` });
+await page.waitForFunction(() => /Want to keep it/.test(document.getElementById('reelStatus').textContent), null, { timeout: 60000 });
+if (!process.env.SKIP_RECORD) {
+  await page.click('[data-act="reelLen"][data-v="short"]');
+  const cvdl = page.waitForEvent('download', { timeout: 60000 });
+  await page.click('[data-act="reelSave"]');
+  const cpath = await (await cvdl).path();
+  check((await readFile(cpath)).length > 50000, 'Cartoon video saves as a file');
+  const cb64 = (await readFile(cpath)).toString('base64');
+  check(await page.evaluate(async (b64) => {
+    const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return window.Reel.hasSound(new Blob([u]));
+  }, cb64) === true, 'Cartoon video has sound');
+  await page.click('[data-act="reelLen"][data-v="full"]');
+}
+await page.click('[data-act="reelKind"][data-v="stick"]');
+check(!/^Cartoon/.test(await reelStatus()), 'back to the stick-figure video');
 await page.click('[data-act="reelClose"]');
 check(await page.locator('.reel-overlay').count() === 0, 'Day video closes');
 await page.click('.tabbar [data-tab="settings"]');
@@ -352,7 +378,16 @@ await page.click('[data-act="setLook"][data-k="color"][data-v="blue"]');
 const look = (await page.evaluate(() => __dvGet('dv.meta'))).look || {};
 check(look.hair === 'curly' && look.glasses === true && look.color === 'blue', 'figure look is saved');
 check(await page.locator('[data-act="setLook"][data-k="hair"][data-v="curly"][aria-pressed="true"]').count() === 1, 'the look buttons show the choice');
-if (shots) await page.locator('.card.look').screenshot({ path: `${shots}/look.png` });
+if (shots) await page.locator('.card.look').first().screenshot({ path: `${shots}/look.png` });
+// Your cartoon cast: change your cartoon's hair and outfit.
+check(await page.locator('.castcard #castPreview').count() === 1, 'Settings has the cartoon cast card');
+await page.click('.castcard [data-act="setAvatar"][data-k="hair"][data-v="curly"]');
+await page.click('.castcard [data-act="setAvatar"][data-k="top"][data-v="green"]');
+await page.click('.castcard [data-act="setAvatar"][data-k="beard"][data-v="1"]');
+const av = ((await page.evaluate(() => __dvGet('dv.meta'))).avatars || {}).me || {};
+check(av.hair === 'curly' && av.top === 'green' && av.beard === true, 'cartoon look is saved');
+check(JSON.parse(await page.evaluate(() => backupJSON())).settings.avatars.me.top === 'green', 'backup keeps the cartoon look');
+if (shots) await page.locator('.castcard').screenshot({ path: `${shots}/cast.png` });
 
 // Entries land on the day you say them, even after looking at an earlier day.
 const todayCount = async () => page.evaluate(async () => {

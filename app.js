@@ -687,7 +687,7 @@ function backupJSON() {
   return JSON.stringify({ app: 'daily-voice', version: 3, exportedAt: new Date().toISOString(), entries,
     pins: meta.pins || {}, dayEdits: meta.dayEdits || {}, fixes: fixesList(), wraps: meta.wraps || {}, loops: meta.loops || {},
     loopEdits: meta.loopEdits || {}, callbacks: meta.callbacks || {}, intents: meta.intents || {}, people: peopleList(), peopleNo: meta.peopleNo || [],
-    settings: { cutoff: cutoffHour(), weekStart: weekStart(), look: lookOf(), reelVibe: meta.reelVibe || 'fun', reelPriv: !!meta.reelPriv, tagPrefs: I.cleanTagPrefs(meta.tagPrefs), hints: hintsOn() } }, null, 2);
+    settings: { cutoff: cutoffHour(), weekStart: weekStart(), look: lookOf(), reelVibe: meta.reelVibe || 'fun', reelPriv: !!meta.reelPriv, tagPrefs: I.cleanTagPrefs(meta.tagPrefs), hints: hintsOn(), reelKind: meta.reelKind || 'stick', avatars: meta.avatars || {} } }, null, 2);
 }
 
 function download(name, text, type) {
@@ -821,6 +821,13 @@ function mergeMeta(data) {
   }
   if (!meta.reelVibe && window.Reel && window.Reel.VIBES.includes(st.reelVibe)) meta.reelVibe = st.reelVibe;
   if (meta.reelPriv == null && typeof st.reelPriv === 'boolean') meta.reelPriv = st.reelPriv;
+  if (!meta.reelKind && (st.reelKind === 'cartoon' || st.reelKind === 'stick')) meta.reelKind = st.reelKind;
+  // Cartoon looks: yours, and your people's (by id, so only the people that came back with the backup).
+  if (!meta.avatars && st.avatars && typeof st.avatars === 'object' && window.Cartoon) {
+    const av = {};
+    Object.entries(st.avatars).forEach(([id, l]) => { if ((id === 'me' || personById(id)) && l && typeof l === 'object') av[id] = window.Cartoon.cleanLook(l); });
+    if (Object.keys(av).length) meta.avatars = av;
+  }
   // Your tag choices come back too, unless you already changed tags on this phone.
   if (!meta.tagPrefs && st.tagPrefs && typeof st.tagPrefs === 'object') { meta.tagPrefs = I.cleanTagPrefs(st.tagPrefs); applyTagPrefs(); }
   if (meta.hints == null && typeof st.hints === 'boolean') meta.hints = st.hints;
@@ -1007,13 +1014,25 @@ const digestFor = (k, list) => I.dayDigest(list || entriesOn(k), { pins: pinsFor
 const CAST_KIND = { kids: 'kids', son: 'kid', daughter: 'kid', younger: 'kid', older: 'kid', team: 'group', friends: 'group', parents: 'group', inlaws: 'group' };
 const lookOf = () => Object.assign({ color: 'ink', hair: 'none', glasses: false }, meta.look || {});
 function reelStyle(short) {
-  const cast = peopleList().map(p => ({ name: p.name, kind: CAST_KIND[p.rel] || 'adult', test: X.personTest(p) }));
-  return { vibe: meta.reelVibe || 'fun', priv: !!meta.reelPriv, short: !!short, look: lookOf(), cast };
+  const cast = peopleList().map(p => ({ name: p.name, rel: p.rel, kind: CAST_KIND[p.rel] || 'adult', test: X.personTest(p), look: (meta.avatars || {})[p.id] }));
+  return { vibe: meta.reelVibe || 'fun', priv: !!meta.reelPriv, short: !!short, look: lookOf(), cast, me: avatarOf('me'), avatars: meta.avatars || {} };
 }
+// Which day video: the stick-figure one, or the cartoon one with avatars of you and your people (remembered).
+const cartoonOn = () => meta.reelKind === 'cartoon' && !!window.Cartoon;
+const videoLib = () => (cartoonOn() ? window.Cartoon : window.Reel);
 const reelOpts = (k, short) => Object.assign({ pins: pinsFor(k), edit: editFor(k) }, reelStyle(short));
 // A week, month or year video, made again whenever the style changes.
-const periodMaker = (start, end, kind) => (short) => window.Reel.planPeriod(entries, start, end, I,
+const periodMaker = (start, end, kind) => (short) => videoLib().planPeriod(entries, start, end, I,
   Object.assign({ kind, pins: meta.pins || {}, edits: meta.dayEdits || {} }, reelStyle(short)));
+// Your cartoon look and your people's (Settings). meta.avatars = { me: {...}, <person id>: {...} }.
+function avatarOf(id) {
+  const C = window.Cartoon;
+  if (!C) return null;
+  const saved = (meta.avatars || {})[id];
+  if (id === 'me') return C.cleanLook(saved, C.meDefault(lookOf()));
+  const p = personById(id);
+  return C.cleanLook(saved, C.personDefault(p && p.rel, p && p.name));
+}
 let dayEditing = null; // day whose summary and top 3 are open for editing
 
 // ---------- Evening wrap-up (I1) ----------
@@ -2141,6 +2160,8 @@ function renderSettings() {
 
     ${lookCardHTML()}
 
+    ${castCardHTML()}
+
     <div class="card">
       <h2>Remembered fixes</h2>
       <p class="muted small">When you correct a word the phone misheard, tap <b>Always fix</b> and Daily Voice fixes it in new entries too.</p>
@@ -2179,6 +2200,49 @@ function renderSettings() {
     <p class="muted small center">Daily Voice v3</p>`;
   const lp = $('#lookPreview');
   if (lp && window.Reel) window.Reel.drawLook(lp, lookOf());
+  drawCastPreview();
+}
+// ---------- Cartoon cast (Settings) ----------
+let castSel = 'me';
+function castPeople() { return peopleList().slice(0, 6); }
+function drawCastPreview() {
+  const cv = $('#castPreview');
+  if (!cv || !window.Cartoon) return;
+  const ppl = castPeople();
+  if (castSel !== 'me' && !ppl.some(p => p.id === castSel)) castSel = 'me';
+  // Up to 4 beside you; the one you're editing is always in the picture.
+  let shown = ppl.slice(0, 4);
+  if (castSel !== 'me' && !shown.some(p => p.id === castSel)) shown = shown.slice(0, 3).concat(ppl.find(p => p.id === castSel));
+  const sel = castSel === 'me' ? 0 : shown.findIndex(p => p.id === castSel) + 1;
+  window.Cartoon.drawLineup(cv, avatarOf('me'), shown.map(p => ({ name: p.name, look: avatarOf(p.id) })), sel);
+}
+function castCardHTML() {
+  const C = window.Cartoon;
+  if (!C) return '';
+  const ppl = castPeople();
+  if (castSel !== 'me' && !ppl.some(p => p.id === castSel)) castSel = 'me';
+  const look = avatarOf(castSel);
+  const who = [['me', 'You']].concat(ppl.map(p => [p.id, p.name]));
+  const btn = (k, v, label, on, extra) => `<button class="seg${on ? ' on' : ''}" data-act="setAvatar" data-k="${k}" data-v="${v}" aria-pressed="${on}"${extra || ''}>${label}</button>`;
+  const sw = (col) => `<span class="swatch" style="background:${col}"></span>`;
+  const HAIRN = { short: 'Short', side: 'Side part', curly: 'Curly', spiky: 'Spiky', long: 'Long', bun: 'Bun', pony: 'Ponytail', bald: 'Bald' };
+  const COLN = { black: 'Black', brown: 'Brown', auburn: 'Auburn', blonde: 'Blonde', grey: 'Grey' };
+  const name = castSel === 'me' ? 'you' : esc((personById(castSel) || {}).name || '');
+  return `<div class="card look castcard">
+      <h2>Your cartoon cast</h2>
+      <p class="muted small">How you and your people look in the ✨ Cartoon day video. Everything is drawn on your phone, no photos.${ppl.length ? '' : ' Add the people you talk about in Insights → People and they join the cast.'}</p>
+      <canvas id="castPreview" width="540" height="300" aria-label="Your cartoon cast"></canvas>
+      ${who.length > 1 ? `<div class="segs wrap" role="group" aria-label="Who to change">${who.map(([id, n]) =>
+        `<button class="seg${castSel === id ? ' on' : ''}" data-act="castWho" data-id="${esc(id)}" aria-pressed="${castSel === id}">${esc(n)}</button>`).join('')}</div>` : ''}
+      <p class="small"><b>Skin</b></p><div class="segs wrap" role="group" aria-label="Skin tone for ${name}">${C.SKINS.map((col, i) => btn('skin', i, sw(col), look.skin === i, ` aria-label="Skin tone ${i + 1}"`)).join('')}</div>
+      <p class="small"><b>Hair</b></p><div class="segs wrap" role="group" aria-label="Hair for ${name}">${C.HAIR_STYLES.map(h => btn('hair', h, HAIRN[h], look.hair === h)).join('')}</div>
+      <p class="small"><b>Hair color</b></p><div class="segs wrap" role="group" aria-label="Hair color for ${name}">${Object.keys(C.HAIR_COLORS).map(h => btn('hairColor', h, sw(C.HAIR_COLORS[h]) + ' ' + COLN[h], look.hairColor === h)).join('')}</div>
+      <p class="small"><b>Outfit</b></p><div class="segs wrap" role="group" aria-label="Outfit color for ${name}">${Object.keys(C.OUTFITS).map(o => btn('top', o, sw(C.OUTFITS[o]), look.top === o, ` aria-label="${o}"`)).join('')}</div>
+      <div class="row between"><p class="small"><b>Glasses</b></p><div class="segs inline" role="group" aria-label="Glasses">${btn('glasses', 0, 'No', !look.glasses)}${btn('glasses', 1, 'Yes', look.glasses)}</div></div>
+      ${look.age === 'adult' ? `<div class="row between"><p class="small"><b>Beard</b></p><div class="segs inline" role="group" aria-label="Beard">${btn('beard', 0, 'No', !look.beard)}${btn('beard', 1, 'Yes', look.beard)}</div></div>` : ''}
+      ${castSel !== 'me' ? `<div class="row between"><p class="small"><b>Age</b></p><div class="segs inline" role="group" aria-label="Adult or kid">${btn('age', 'adult', 'Adult', look.age === 'adult')}${btn('age', 'kid', 'Kid', look.age === 'kid')}</div></div>` : ''}
+      ${(meta.avatars || {})[castSel] ? `<div class="row end"><button class="btn link" data-act="resetAvatar">Back to the starting look</button></div>` : ''}
+    </div>`;
 }
 const LOOK_NAMES = { ink: 'Classic', blue: 'Blue', red: 'Red', green: 'Green', purple: 'Purple', orange: 'Orange' };
 const HAIR_NAMES = { none: 'None', short: 'Short', long: 'Long', bun: 'Bun', curly: 'Curly', spiky: 'Spiky' };
@@ -2579,6 +2643,27 @@ document.addEventListener('click', (ev) => {
     case 'reelVibe':
       if (reel && !reel.busy) { meta.reelVibe = b.dataset.v; saveMeta(); reelRebuild(); }
       break;
+    case 'reelKind':
+      if (reel && !reel.busy) { meta.reelKind = b.dataset.v === 'cartoon' ? 'cartoon' : 'stick'; saveMeta(); reelRebuild(); }
+      break;
+    case 'castWho':
+      castSel = b.dataset.id; renderSettings();
+      break;
+    case 'setAvatar': {
+      const id = castSel || 'me';
+      const look = avatarOf(id);
+      if (!look) break;
+      const k = b.dataset.k, v = b.dataset.v;
+      if (k === 'glasses' || k === 'beard') look[k] = v === '1';
+      else if (k === 'skin') look.skin = Number(v);
+      else look[k] = v;
+      meta.avatars = Object.assign({}, meta.avatars, { [id]: window.Cartoon.cleanLook(look) });
+      saveMeta(); renderSettings();
+      break;
+    }
+    case 'resetAvatar':
+      if (meta.avatars) { delete meta.avatars[castSel || 'me']; saveMeta(); renderSettings(); }
+      break;
     case 'reelLen':
       if (reel && !reel.busy) { reel.short = b.dataset.v === 'short'; reelRebuild(); }
       break;
@@ -2627,6 +2712,7 @@ document.addEventListener('click', (ev) => {
     case 'personRemove': {
       const p = personById(b.dataset.id);
       meta.people = peopleList().filter(x => x.id !== b.dataset.id);
+      if (meta.avatars) delete meta.avatars[b.dataset.id];
       if (p) meta.peopleNo = (meta.peopleNo || []).concat(p.rel ? 'rel:' + p.rel : p.name);
       saveMeta(); closeSheet(); toast(p ? `Removed ${p.name}` : 'Removed'); render();
       break;
@@ -2676,7 +2762,7 @@ document.addEventListener('click', (ev) => {
     case 'doWipe':
       entries = [];
       delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen; delete meta.liftSeen; delete meta.asked; delete meta.callbacks; delete meta.wrappedSeen; delete meta.missedSkip;
-      delete meta.intents; delete meta.intentSkip; delete meta.people; delete meta.peopleNo; delete meta.tagNo;
+      delete meta.intents; delete meta.intentSkip; delete meta.people; delete meta.peopleNo; delete meta.tagNo; delete meta.avatars;
       wrapQ = null; followQ = null;
       saveMeta();
       saveEntries();
@@ -2793,7 +2879,7 @@ function openReel(day, make) {
   box.className = 'reel-overlay';
   box.setAttribute('role', 'dialog');
   box.innerHTML = `<div class="reel-box">
-      <canvas id="reelCanvas" aria-label="Animated stick-figure video"></canvas>
+      <canvas id="reelCanvas" aria-label="Animated video of your day"></canvas>
       <div class="reel-bar"><span id="reelFill"></span></div>
       <p class="small reel-status" id="reelStatus" role="status"></p>
       <div class="reel-opts" id="reelOpts"></div>
@@ -2806,7 +2892,7 @@ function openReel(day, make) {
       </div>
     </div>`;
   document.body.appendChild(box);
-  reel = { box, day, make: make || ((short) => window.Reel.plan(entries, day, I, reelOpts(day, short))), period: !!make, short: false, busy: false };
+  reel = { box, day, make: make || ((short) => videoLib().plan(entries, day, I, reelOpts(day, short))), period: !!make, short: false, busy: false };
   reelRebuild();
 }
 // Makes the plan again with the current style (vibe, length, private) and redraws the controls.
@@ -2822,14 +2908,20 @@ function reelRebuild() {
   r.box.setAttribute('aria-label', unit.charAt(0).toUpperCase() + unit.slice(1) + ' video');
   const n = plan.beats.length;
   const track = (window.Reel.TRACKS[plan.track] || {}).label || '';
+  $('#reelCanvas', r.box).setAttribute('aria-label', plan.cartoon ? 'Cartoon video of your ' + unit : 'Stick-figure video of your ' + unit);
   $('#reelStatus', r.box).textContent = n
-    ? `${n} scene${n === 1 ? '' : 's'} from your ${r.period ? unit : preview ? 'day so far' : 'day'}, ${Math.round(plan.duration)} seconds with ${track.toLowerCase()} music. Tap Play.` +
+    ? `${plan.cartoon ? 'Cartoon: ' : ''}${n} scene${n === 1 ? '' : 's'} from your ${r.period ? unit : preview ? 'day so far' : 'day'}, ${Math.round(plan.duration)} seconds with ${track.toLowerCase()} music. Tap Play.` +
       (plan.priv ? ' Private: none of your words or names are shown.' : '') +
       (preview ? ` The full day video is ready after ${cutoffLabel()}.` : '') +
       (/iPhone|iPad/.test(navigator.userAgent) && !navigator.audioSession ? ' No sound? Turn the silent switch off.' : '')
     : 'Nothing to animate yet. Say what you did today, like "took the kid to the bus stop".';
   const vibe = plan.vibe;
+  const toon = !!plan.cartoon;
   $('#reelOpts', r.box).innerHTML = `
+    ${window.Cartoon ? `<div class="segs kind" role="group" aria-label="Kind of video">
+      <button class="seg${!toon ? ' on' : ''}" data-act="reelKind" data-v="stick" aria-pressed="${!toon}">Stick figures</button>
+      <button class="seg${toon ? ' on' : ''}" data-act="reelKind" data-v="cartoon" aria-pressed="${toon}">✨ Cartoon</button>
+    </div>` : ''}
     <div class="segs" role="group" aria-label="Video style">${window.Reel.VIBES.map(v =>
       `<button class="seg${vibe === v ? ' on' : ''}" data-act="reelVibe" data-v="${v}" aria-pressed="${vibe === v}">${VIBE_NAMES[v]}</button>`).join('')}</div>
     <div class="row between">

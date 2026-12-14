@@ -193,7 +193,7 @@
     if (digest && digest.edited.top3) autoTop.forEach((t, i) => { if (digest.top3[i]) rename.set(I.itemKey(t.text), digest.top3[i].text); });
     let beats = [];
     const used = new Set();
-    const mk = (scene, item, e, mood, top) => ({ scene, item, ts: e.ts || e, mood, top, day: dayKey, cast: castIn(e.text || '', opts.cast) });
+    const mk = (scene, item, e, mood, top) => ({ scene, item, text: e.text || item, ts: e.ts || e, mood, top, day: dayKey, cast: castIn(e.text || '', opts.cast) });
     list.forEach(e => {
       const a = I.analyze(e);
       a.items.forEach(item => {
@@ -206,13 +206,14 @@
         beats.push(mk(sc, shown, e, a.mood, topKeys.has(key)));
       });
       // No action words, but it clearly mentions a scene ("long meeting with the client").
-      const sceneByText = !a.items.length && LIB.slice(0, -1).find(s => s.re.test(e.text));
+      // opts.textScene(text): the cartoon video knows more activities, so it can ask for a scene here too.
+      const sceneByText = !a.items.length && (LIB.slice(0, -1).find(s => s.re.test(e.text)) || (opts.textScene && opts.textScene(e.text) ? LIB[LIB.length - 1] : null));
       if (sceneByText) {
         const text = (e.text.split(/[.!?,]/)[0] || e.text).split(/\s+/).slice(0, 8).join(' ');
         const key = I.itemKey(text);
         if (!used.has(key)) {
           used.add(key);
-          beats.push(mk(sceneByText, text, e, a.mood, false));
+          beats.push(Object.assign(mk(sceneByText, text, e, a.mood, false), { fromText: true }));
         }
       } else if (!a.items.length && Math.abs(a.mood) >= 1) {
         // A strong feeling with no action becomes its own scene.
@@ -232,10 +233,13 @@
       });
     }
     // Same scene twice in a row is dull: keep the first unless it's a top-3 item.
-    beats = beats.filter((b, i) => i === 0 || b.scene.id !== beats[i - 1].scene.id || b.top);
+    // opts.kindOf(beat) lets the cartoon video tell finer kinds apart (volleyball and cricket are both "game" here).
+    const kindOf = typeof opts.kindOf === 'function' ? opts.kindOf : (b) => b.scene.id;
+    beats.forEach(b => { b.kind = kindOf(b); });
+    beats = beats.filter((b, i) => i === 0 || b.kind !== beats[i - 1].kind || b.top);
     // How many times each kind of scene came up today, before trimming ("Meeting #3").
     const seenKind = {};
-    beats.forEach(b => { b.k = seenKind[b.scene.id] = (seenKind[b.scene.id] == null ? 0 : seenKind[b.scene.id] + 1); });
+    beats.forEach(b => { b.k = seenKind[b.kind] = (seenKind[b.kind] == null ? 0 : seenKind[b.kind] + 1); });
     // Keep at most 6 scenes (3 in the short cut): the top 3 always, then fill in the rest of the day; stay in time order.
     const maxN = opts.short ? 3 : 6;
     if (beats.length > maxN) {
@@ -1204,6 +1208,11 @@
         const root = late ? 261.63 : prog.roots[bar];
         const ch = late ? [0, 4, 7] : prog.chords[bar];
         const nf = (st, oct) => root * Math.pow(2, st / 12) * (oct || 1);
+        if (plan.rich) {
+          // The cartoon video adds a warm pad under each bar and a soft music-box line on top.
+          if (inBar === 0) ch.slice(0, 3).forEach(st => { tone(t, nf(st), beat * 4.1, 'sine', 0.03 * quiet, null, music, 0.5); tone(t, nf(st) * 1.006, beat * 4.1, 'triangle', 0.012 * quiet, null, music, 0.5); });
+          if (track !== 'epic') [0, 0.5].forEach((off, j) => tone(t + beat * off, nf(ch[(b * 2 + j + bar) % ch.length], 4), beat * 0.9, 'sine', (inBar === 0 && !j ? 0.035 : 0.022) * quiet, null, music, 0.005));
+        }
         if (track === 'bounce') {
           tone(t, root / 2, beat * 0.9, 'triangle', 0.2 * quiet, null, music);
           tone(t, nf(ch[(b * 2) % ch.length], 2), beat * 0.4, 'sine', 0.07 * quiet, null, music);
@@ -1253,7 +1262,7 @@
         } else if (s.type === 'scene') {
           if (vibe === 'trailer') SFX.braam(at);
           else if (vibe !== 'doc') tone(at, 880, 0.08, 'triangle', 0.08);
-          const sfx = SFX[s.beat.scene.sfx] || SFX.boing;
+          const sfx = SFX[(s.beat.act && s.beat.act.sfx) || s.beat.scene.sfx] || SFX.boing;
           if (vibe !== 'doc') sfx(at + s.dur * 0.35);
           if (vibe === 'sitcom') SFX.laugh(at + s.dur * 0.55);
         } else if (s.type === 'line') {
@@ -1280,7 +1289,9 @@
   function player(canvas, plan) {
     canvas.width = W * SCALE; canvas.height = H * SCALE;
     const c = canvas.getContext('2d');
-    const render = (time) => { c.setTransform(SCALE, 0, 0, SCALE, 0, 0); drawFrame(c, plan, time); };
+    // plan.draw: another way to draw the same plan (the cartoon video); same timeline, same music.
+    const draw = plan.draw || drawFrame;
+    const render = (time) => { c.setTransform(SCALE, 0, 0, SCALE, 0, 0); draw(c, plan, time); };
     let raf = 0, audio = null, stopped = false, rec = null;
     render(Math.min(plan.duration - 0.01, plan.TITLE * 0.6));
 
@@ -1362,7 +1373,7 @@
     cv.width = W * SCALE; cv.height = H * SCALE;
     const c = cv.getContext('2d');
     c.setTransform(SCALE, 0, 0, SCALE, 0, 0);
-    drawCover(c, plan);
+    (plan.drawCover || drawCover)(c, plan);
     return cv.toDataURL('image/png');
   }
 
@@ -1375,7 +1386,7 @@
     let picks = [];
     let moodSum = 0, moodDays = 0, entriesN = 0;
     for (let k = startKey; k <= endKey; k = I.addDays(k, 1)) {
-      const p = plan(allEntries, k, I, { pins: (opts.pins || {})[k], edit: (opts.edits || {})[k], vibe: opts.vibe, cast: opts.cast, priv: opts.priv, look: opts.look });
+      const p = plan(allEntries, k, I, { pins: (opts.pins || {})[k], edit: (opts.edits || {})[k], vibe: opts.vibe, cast: opts.cast, priv: opts.priv, look: opts.look, kindOf: opts.kindOf, textScene: opts.textScene });
       if (!p.entries) continue;
       entriesN += p.entries; moodSum += p.avg; moodDays++;
       const best = p.beats.find(b => b.top) || p.beats[0];

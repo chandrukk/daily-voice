@@ -314,6 +314,14 @@ select {
 .segs.wrap { flex-wrap: wrap; margin-bottom: 6px; }
 .segs.wrap .seg { flex: 0 1 auto; padding: 6px 10px; min-height: 34px; font-size: .88rem; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.2); }
+/* Cartoon cast card and the Stick / Cartoon switch in the video box */
+.card.castcard canvas { width: 100%; height: auto; aspect-ratio: 540 / 300; background: none; border-radius: 12px; display: block; margin: 4px 0 8px; }
+.card.castcard p.small { margin: 6px 0 2px; }
+.card.castcard .row.between p { margin: 0; }
+.card.castcard .row.between { margin-top: 6px; }
+.card.castcard .swatch { width: 18px; height: 18px; margin: 0; vertical-align: -4px; }
+.card.castcard .segs.wrap .seg:has(.swatch:only-child) { padding: 6px 8px; }
+.reel-opts .segs.kind .seg { font-weight: 700; }
 .reel-bar { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
 .reel-bar span { display: block; height: 100%; width: 0; background: var(--brand); }
 .reel-status { margin: 0; color: var(--muted); }
