@@ -426,6 +426,15 @@ await page.click('.castcard [data-act="setAvatar"][data-k="beard"][data-v="1"]')
 const av = ((await page.evaluate(() => __dvGet('dv.meta'))).avatars || {}).me || {};
 check(av.hair === 'curly' && av.top === 'green' && av.beard === true, 'cartoon look is saved');
 check(JSON.parse(await page.evaluate(() => backupJSON())).settings.avatars.me.top === 'green', 'backup keeps the cartoon look');
+// Your kids: two by default (12 and 7), each in the cast once; the age changes their height.
+check(await page.locator('.castcard [data-act="castWho"]').filter({ hasText: /Older kid · 12/ }).count() === 1 &&
+  await page.locator('.castcard [data-act="castWho"]').filter({ hasText: /Younger kid · 7/ }).count() === 1, 'cast card lists your 2 kids with their ages');
+await page.locator('.castcard [data-act="castWho"]').filter({ hasText: /Younger kid/ }).click();
+await page.click('.castcard [data-act="kidAge"][data-v="1"]');
+await page.click('.castcard [data-act="kidGender"][data-v="girl"]');
+const kidsM = (await page.evaluate(() => __dvGet('dv.meta'))).kids || [];
+check(kidsM.length === 2 && kidsM[1].age === 8 && kidsM[1].gender === 'girl', 'kid age and boy/girl are saved');
+await page.click('.castcard [data-act="kidAge"][data-v="-1"]');
 if (shots) await page.locator('.castcard').screenshot({ path: `${shots}/cast.png` });
 
 // Entries land on the day you say them, even after looking at an earlier day.

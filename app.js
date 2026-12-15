@@ -687,7 +687,7 @@ function backupJSON() {
   return JSON.stringify({ app: 'daily-voice', version: 3, exportedAt: new Date().toISOString(), entries,
     pins: meta.pins || {}, dayEdits: meta.dayEdits || {}, fixes: fixesList(), wraps: meta.wraps || {}, loops: meta.loops || {},
     loopEdits: meta.loopEdits || {}, callbacks: meta.callbacks || {}, intents: meta.intents || {}, people: peopleList(), peopleNo: meta.peopleNo || [],
-    settings: { cutoff: cutoffHour(), weekStart: weekStart(), look: lookOf(), reelVibe: meta.reelVibe || 'fun', reelPriv: !!meta.reelPriv, tagPrefs: I.cleanTagPrefs(meta.tagPrefs), hints: hintsOn(), reelKind: meta.reelKind || 'stick', avatars: meta.avatars || {} } }, null, 2);
+    settings: { cutoff: cutoffHour(), weekStart: weekStart(), look: lookOf(), reelVibe: meta.reelVibe || 'fun', reelPriv: !!meta.reelPriv, tagPrefs: I.cleanTagPrefs(meta.tagPrefs), hints: hintsOn(), reelKind: meta.reelKind || 'stick', avatars: meta.avatars || {}, kids: kidsList() } }, null, 2);
 }
 
 function download(name, text, type) {
@@ -822,10 +822,12 @@ function mergeMeta(data) {
   if (!meta.reelVibe && window.Reel && window.Reel.VIBES.includes(st.reelVibe)) meta.reelVibe = st.reelVibe;
   if (meta.reelPriv == null && typeof st.reelPriv === 'boolean') meta.reelPriv = st.reelPriv;
   if (!meta.reelKind && (st.reelKind === 'cartoon' || st.reelKind === 'stick')) meta.reelKind = st.reelKind;
+  if (!meta.kids && Array.isArray(st.kids)) meta.kids = st.kids.filter(k => k && Number.isInteger(k.age) && k.age >= 1 && k.age <= 17).slice(0, 4)
+    .map(k => (k.gender === 'boy' || k.gender === 'girl' ? { age: k.age, gender: k.gender } : { age: k.age }));
   // Cartoon looks: yours, and your people's (by id, so only the people that came back with the backup).
   if (!meta.avatars && st.avatars && typeof st.avatars === 'object' && window.Cartoon) {
     const av = {};
-    Object.entries(st.avatars).forEach(([id, l]) => { if ((id === 'me' || personById(id)) && l && typeof l === 'object') av[id] = window.Cartoon.cleanLook(l); });
+    Object.entries(st.avatars).forEach(([id, l]) => { if ((id === 'me' || /^kid\d$/.test(id) || personById(id)) && l && typeof l === 'object') av[id] = window.Cartoon.cleanLook(l); });
     if (Object.keys(av).length) meta.avatars = av;
   }
   // Your tag choices come back too, unless you already changed tags on this phone.
@@ -1013,9 +1015,25 @@ const digestFor = (k, list) => I.dayDigest(list || entriesOn(k), { pins: pinsFor
 // How your videos look: vibe and private mode (remembered), your figure's look, and your people as the cast.
 const CAST_KIND = { kids: 'kids', son: 'kid', daughter: 'kid', younger: 'kid', older: 'kid', team: 'group', friends: 'group', parents: 'group', inlaws: 'group' };
 const lookOf = () => Object.assign({ color: 'ink', hair: 'none', glasses: false }, meta.look || {});
+// Your kids (Settings → Your cartoon cast): how many and how old. Chandru has two, about 12 and 7.
+const KID_RELS = new Set(['kids', 'son', 'daughter', 'younger', 'older']);
+function kidsList() {
+  const k = Array.isArray(meta.kids) ? meta.kids.filter(x => x && Number.isInteger(x.age)).slice(0, 4) : null;
+  return k || [{ age: 12 }, { age: 7 }];
+}
+// Which of your kids "my son" or "the younger one" is: the same rule the cartoon video uses.
+function kidSlotOf(rel) {
+  const kids = kidsList();
+  if (window.Cartoon) return window.Cartoon.kidSlots(rel, kids)[0];
+  return rel === 'older' ? 0 : kids.length - 1;
+}
 function reelStyle(short) {
-  const cast = peopleList().map(p => ({ name: p.name, rel: p.rel, kind: CAST_KIND[p.rel] || 'adult', test: X.personTest(p), look: (meta.avatars || {})[p.id] }));
-  return { vibe: meta.reelVibe || 'fun', priv: !!meta.reelPriv, short: !!short, look: lookOf(), cast, me: avatarOf('me'), avatars: meta.avatars || {} };
+  const kids = kidsList();
+  const cast = peopleList().map(p => ({ name: p.name, rel: p.rel, kind: CAST_KIND[p.rel] || 'adult', slot: CAST_KIND[p.rel] === 'kid' ? kidSlotOf(p.rel) : undefined,
+    test: X.personTest(p), look: (meta.avatars || {})[p.id] }))
+    .filter(c => c.kind !== 'kids' && c.kind !== 'kid' ? true : kids.length > 0);
+  return { vibe: meta.reelVibe || 'fun', priv: !!meta.reelPriv, short: !!short, look: lookOf(), cast, me: avatarOf('me'), avatars: meta.avatars || {},
+    kidAges: kids.map(k => k.age), kids: kids.map((k, i) => Object.assign({}, k, { look: (meta.avatars || {})['kid' + i] })) };
 }
 // Which day video: the stick-figure one, or the cartoon one with avatars of you and your people (remembered).
 const cartoonOn = () => meta.reelKind === 'cartoon' && !!window.Cartoon;
@@ -1030,6 +1048,8 @@ function avatarOf(id) {
   if (!C) return null;
   const saved = (meta.avatars || {})[id];
   if (id === 'me') return C.cleanLook(saved, C.meDefault(lookOf()));
+  const km = /^kid(\d)$/.exec(id);
+  if (km) { const kids = kidsList(); return C.kidLook(kids.map((k, i) => Object.assign({}, k, { look: (meta.avatars || {})['kid' + i] })), +km[1]); }
   const p = personById(id);
   return C.cleanLook(saved, C.personDefault(p && p.rel, p && p.name));
 }
@@ -2229,34 +2249,45 @@ function renderSettings() {
 }
 // ---------- Cartoon cast (Settings) ----------
 let castSel = 'me';
-function castPeople() { return peopleList().slice(0, 6); }
+// Who's in the cast: you, your kids (oldest first), and the grown-ups from People.
+function castMembers() {
+  const kids = kidsList();
+  const kidName = (i) => (kids.length === 2 ? ['Older kid', 'Younger kid'][i] : kids.length === 1 ? 'Your kid' : 'Kid ' + (i + 1)) + ' · ' + kids[i].age;
+  return [{ id: 'me', name: 'You' }].concat(kids.map((k, i) => ({ id: 'kid' + i, name: kidName(i), kid: true })),
+    peopleList().filter(p => !KID_RELS.has(p.rel)).slice(0, 6).map(p => ({ id: p.id, name: p.name })));
+}
 function drawCastPreview() {
   const cv = $('#castPreview');
   if (!cv || !window.Cartoon) return;
-  const ppl = castPeople();
-  if (castSel !== 'me' && !ppl.some(p => p.id === castSel)) castSel = 'me';
+  const all = castMembers();
+  if (!all.some(m => m.id === castSel)) castSel = 'me';
   // Up to 4 beside you; the one you're editing is always in the picture.
-  let shown = ppl.slice(0, 4);
-  if (castSel !== 'me' && !shown.some(p => p.id === castSel)) shown = shown.slice(0, 3).concat(ppl.find(p => p.id === castSel));
-  const sel = castSel === 'me' ? 0 : shown.findIndex(p => p.id === castSel) + 1;
-  window.Cartoon.drawLineup(cv, avatarOf('me'), shown.map(p => ({ name: p.name, look: avatarOf(p.id) })), sel);
+  let shown = all.slice(1, 5);
+  if (castSel !== 'me' && !shown.some(m => m.id === castSel)) shown = shown.slice(0, 3).concat(all.find(m => m.id === castSel));
+  const sel = castSel === 'me' ? 0 : shown.findIndex(m => m.id === castSel) + 1;
+  window.Cartoon.drawLineup(cv, avatarOf('me'), shown.map(m => ({ name: m.name, look: avatarOf(m.id) })), sel);
 }
 function castCardHTML() {
   const C = window.Cartoon;
   if (!C) return '';
-  const ppl = castPeople();
-  if (castSel !== 'me' && !ppl.some(p => p.id === castSel)) castSel = 'me';
+  const all = castMembers();
+  if (!all.some(m => m.id === castSel)) castSel = 'me';
   const look = avatarOf(castSel);
-  const who = [['me', 'You']].concat(ppl.map(p => [p.id, p.name]));
+  const isKid = /^kid\d$/.test(castSel);
+  const kids = kidsList();
+  const kid = isKid ? kids[+castSel.slice(3)] : null;
+  const who = all.map(m => [m.id, m.name]);
   const btn = (k, v, label, on, extra) => `<button class="seg${on ? ' on' : ''}" data-act="setAvatar" data-k="${k}" data-v="${v}" aria-pressed="${on}"${extra || ''}>${label}</button>`;
   const sw = (col) => `<span class="swatch" style="background:${col}"></span>`;
   const HAIRN = { short: 'Short', side: 'Side part', curly: 'Curly', spiky: 'Spiky', long: 'Long', bun: 'Bun', pony: 'Ponytail', bald: 'Bald' };
   const COLN = { black: 'Black', brown: 'Brown', auburn: 'Auburn', blonde: 'Blonde', grey: 'Grey' };
-  const name = castSel === 'me' ? 'you' : esc((personById(castSel) || {}).name || '');
+  const name = esc((all.find(m => m.id === castSel) || {}).name || 'you');
+  const kb = (act, v, label, on, aria) => `<button class="seg${on ? ' on' : ''}" data-act="${act}" data-v="${v}"${on == null ? '' : ` aria-pressed="${on}"`}${aria ? ` aria-label="${aria}"` : ''}>${label}</button>`;
   return `<div class="card look castcard">
       <h2>Your cartoon cast</h2>
-      <p class="muted small">How you and your people look in the ✨ Cartoon day video. Everything is drawn on your phone, no photos.${ppl.length ? '' : ' Add the people you talk about in Insights → People and they join the cast.'}</p>
+      <p class="muted small">How you and your people look in the ✨ Cartoon day video. Everything is drawn on your phone, no photos. "The kids", "my son" or "the younger one" always mean these kids, so a scene never shows more kids than you have.</p>
       <canvas id="castPreview" width="540" height="300" aria-label="Your cartoon cast"></canvas>
+      <div class="row between"><p class="small"><b>Kids</b></p><div class="segs inline" role="group" aria-label="How many kids">${kb('kidCount', -1, '−', null, 'One kid fewer')}<span class="seg static" aria-live="polite">${kids.length}</span>${kb('kidCount', 1, '+', null, 'One more kid')}</div></div>
       ${who.length > 1 ? `<div class="segs wrap" role="group" aria-label="Who to change">${who.map(([id, n]) =>
         `<button class="seg${castSel === id ? ' on' : ''}" data-act="castWho" data-id="${esc(id)}" aria-pressed="${castSel === id}">${esc(n)}</button>`).join('')}</div>` : ''}
       <p class="small"><b>Skin</b></p><div class="segs wrap" role="group" aria-label="Skin tone for ${name}">${C.SKINS.map((col, i) => btn('skin', i, sw(col), look.skin === i, ` aria-label="Skin tone ${i + 1}"`)).join('')}</div>
@@ -2265,7 +2296,10 @@ function castCardHTML() {
       <p class="small"><b>Outfit</b></p><div class="segs wrap" role="group" aria-label="Outfit color for ${name}">${Object.keys(C.OUTFITS).map(o => btn('top', o, sw(C.OUTFITS[o]), look.top === o, ` aria-label="${o}"`)).join('')}</div>
       <div class="row between"><p class="small"><b>Glasses</b></p><div class="segs inline" role="group" aria-label="Glasses">${btn('glasses', 0, 'No', !look.glasses)}${btn('glasses', 1, 'Yes', look.glasses)}</div></div>
       ${look.age === 'adult' ? `<div class="row between"><p class="small"><b>Beard</b></p><div class="segs inline" role="group" aria-label="Beard">${btn('beard', 0, 'No', !look.beard)}${btn('beard', 1, 'Yes', look.beard)}</div></div>` : ''}
-      ${castSel !== 'me' ? `<div class="row between"><p class="small"><b>Age</b></p><div class="segs inline" role="group" aria-label="Adult or kid">${btn('age', 'adult', 'Adult', look.age === 'adult')}${btn('age', 'kid', 'Kid', look.age === 'kid')}</div></div>` : ''}
+      ${isKid ? `<div class="row between"><p class="small"><b>Age</b></p><div class="segs inline" role="group" aria-label="Age">${kb('kidAge', -1, '−', null, 'Younger')}<span class="seg static" aria-live="polite">${kid.age}</span>${kb('kidAge', 1, '+', null, 'Older')}</div></div>
+      <div class="row between"><p class="small"><b>Boy or girl</b></p><div class="segs inline" role="group" aria-label="Boy or girl">${kb('kidGender', 'boy', 'Boy', kid.gender === 'boy')}${kb('kidGender', 'girl', 'Girl', kid.gender === 'girl')}</div></div>
+      <p class="muted small">"My son" and "my daughter" go to the kid marked boy or girl.</p>`
+        : castSel !== 'me' ? `<div class="row between"><p class="small"><b>Age</b></p><div class="segs inline" role="group" aria-label="Adult or kid">${btn('age', 'adult', 'Adult', look.age === 'adult')}${btn('age', 'kid', 'Kid', look.age === 'kid')}</div></div>` : ''}
       ${(meta.avatars || {})[castSel] ? `<div class="row end"><button class="btn link" data-act="resetAvatar">Back to the starting look</button></div>` : ''}
     </div>`;
 }
@@ -2735,8 +2769,27 @@ document.addEventListener('click', (ev) => {
       if (k === 'glasses' || k === 'beard') look[k] = v === '1';
       else if (k === 'skin') look.skin = Number(v);
       else look[k] = v;
-      meta.avatars = Object.assign({}, meta.avatars, { [id]: window.Cartoon.cleanLook(look) });
+      const keep = window.Cartoon.cleanLook(look);
+      if (/^kid\d$/.test(id)) { delete keep.years; keep.age = 'kid'; }
+      meta.avatars = Object.assign({}, meta.avatars, { [id]: keep });
       saveMeta(); renderSettings();
+      break;
+    }
+    case 'kidCount': {
+      const kids = kidsList().map(k => Object.assign({}, k));
+      if (+b.dataset.v > 0 && kids.length < 4) kids.push({ age: 5 });
+      else if (+b.dataset.v < 0 && kids.length) { kids.pop(); if (meta.avatars) delete meta.avatars['kid' + kids.length]; }
+      meta.kids = kids; saveMeta(); renderSettings();
+      break;
+    }
+    case 'kidAge':
+    case 'kidGender': {
+      const i = +String(castSel).slice(3);
+      const kids = kidsList().map(k => Object.assign({}, k));
+      if (!kids[i]) break;
+      if (b.dataset.act === 'kidAge') kids[i].age = Math.max(1, Math.min(17, kids[i].age + Number(b.dataset.v)));
+      else kids[i].gender = kids[i].gender === b.dataset.v ? undefined : b.dataset.v;
+      meta.kids = kids; saveMeta(); renderSettings();
       break;
     }
     case 'resetAvatar':
@@ -2840,7 +2893,7 @@ document.addEventListener('click', (ev) => {
     case 'doWipe':
       entries = [];
       delete meta.pins; delete meta.dayEdits; delete meta.wraps; delete meta.loops; delete meta.loopEdits; delete meta.storySeen; delete meta.liftSeen; delete meta.asked; delete meta.callbacks; delete meta.wrappedSeen; delete meta.missedSkip;
-      delete meta.intents; delete meta.intentSkip; delete meta.people; delete meta.peopleNo; delete meta.tagNo; delete meta.avatars;
+      delete meta.intents; delete meta.intentSkip; delete meta.people; delete meta.peopleNo; delete meta.tagNo; delete meta.avatars; delete meta.kids;
       wrapQ = null; followQ = null;
       saveMeta();
       saveEntries();

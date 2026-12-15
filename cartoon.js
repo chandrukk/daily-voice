@@ -44,7 +44,11 @@
       beard: typeof l.beard === 'boolean' ? l.beard : !!b.beard,
       age: l.age === 'kid' || l.age === 'adult' ? l.age : b.age
     };
-    if (out.age === 'kid') out.beard = false;
+    if (out.age === 'kid') {
+      out.beard = false;
+      const y = l.years != null ? l.years : b.years;
+      if (Number.isInteger(y) && y >= 2 && y <= 17) out.years = y;
+    }
     return out;
   }
   // Your stick figure's look (Settings) gives your cartoon a starting point.
@@ -144,14 +148,17 @@
     look = look || DEFAULT_ME;
     pose = Object.assign({ la: 0.18, lb: 0.12, ra: 0.18, rb: 0.12, ll: 0.06, lk: 0, rl: 0.06, rk: 0, bob: 0, lean: 0, face: 'smile' }, pose || {});
     const kid = look.age === 'kid';
+    // Kids look younger the smaller they are: a 7-year-old has a bigger head for their size than a 12-year-old.
+    const gk = kid ? clamp01(((look.years || 8) - 5) / 12) : 1;
+    const kv = (kidV, adultV) => (kid ? lerp(kidV, adultV, gk) : adultV);
     const u = h / 100;
     const skin = SKINS[look.skin] || SKINS[2];
     const hairC = HAIR_COLORS[look.hairColor] || HAIR_COLORS.black;
     const top = OUTFITS[look.top] || OUTFITS.blue;
     const pants = PANTS[hash(seed || look.top) % PANTS.length];
-    const headR = (kid ? 16 : 12.5) * u;
-    const leg = (kid ? 15 : 19.5) * u;
-    const torsoH = (kid ? 22 : 30) * u, tw = (kid ? 22 : 27) * u;
+    const headR = kv(16, 12.5) * u;
+    const leg = kv(15, 19.5) * u;
+    const torsoH = kv(22, 30) * u, tw = kv(22, 27) * u;
     const ol = Math.max(1.6, 2.4 * u);
     c.save();
     c.translate(x, y);
@@ -192,7 +199,7 @@
     if (look.hair === 'long') { c.fillStyle = hairC; rr(c, -headR * 1.05, headCY - headR * 0.4, headR * 2.1, headR * 2.0, headR * 0.6); fillOut(c, hairC, ol); }
     if (look.hair === 'pony') { ellipse(c, headR * 0.95, headCY + headR * 0.35 + Math.sin(t * 6) * 1.5 * u, headR * 0.38, headR * 0.85, 0.35 + Math.sin(t * 6) * 0.12, hairC, ol); }
     [lpts, rpts].forEach(pts => {
-      seg(c, pts, (kid ? 7 : 8.5) * u, pants, ol);
+      seg(c, pts, kv(7, 8.5) * u, pants, ol);
       const f = pts[2];
       ellipse(c, f[0] + (f[0] < 0 ? -2.5 : 2.5) * u, f[1] + 1 * u, 6.5 * u, 3.6 * u, 0, '#2d2a3a', ol * 0.8);
     });
@@ -209,7 +216,7 @@
     // Arms: sleeve color to the elbow, skin below, round hands.
     const arm = (side, a, b) => {
       const sx = side * (tw / 2 - 2.5 * u), sy = shY + 5 * u + bowK * torsoH * 0.3;
-      const ul = (kid ? 12 : 15) * u, fl = (kid ? 11 : 14) * u;
+      const ul = kv(12, 15) * u, fl = kv(11, 14) * u;
       const ex = sx + side * Math.sin(a) * ul, ey = sy + Math.cos(a) * ul;
       const a2 = a + b;
       const hx = ex + side * Math.sin(a2) * fl, hy = ey + Math.cos(a2) * fl;
@@ -593,6 +600,8 @@
   // Matched against what you did (the item), then the whole update. First match wins, so specific
   // activities (volleyball, cricket) come before general ones (a game, work). Each has its own set and action.
   const ADULT = 300, KID = 215;
+  // How tall someone stands next to you: a 7-year-old about 70% of an adult, a 12-year-old about 88%.
+  const heightOf = (look) => (look && look.age === 'kid' ? Math.round(ADULT * Math.min(0.95, 0.42 + (look.years || 8) * 0.038)) : ADULT);
   const SLOTS = [[385, FEET + 8], [470, FEET + 18], [95, FEET + 18]];
   const ball = (c, x, y, r, col, seam) => { circle(c, x, y, r, col || '#fff', 3); if (seam) { c.strokeStyle = seam; c.lineWidth = 2.5; c.beginPath(); c.arc(x - r * 0.4, y, r * 0.9, -0.9, 0.9); c.stroke(); c.beginPath(); c.arc(x + r * 0.4, y, r * 0.9, Math.PI - 0.9, Math.PI + 0.9); c.stroke(); } };
   const arc = (k, x0, y0, x1, y1, hgt) => [lerp(x0, x1, k), lerp(y0, y1, k) - Math.sin(k * Math.PI) * hgt];
@@ -756,7 +765,7 @@
       draw(c, x) {
         x.layer(1, () => {
           const bx = 100 + x.p * 260;
-          x.people.slice(0, 2).forEach((pp, i) => { const px = bx - 130 - i * 120; bike(c, px, FEET, x.t, 0.8, ['#3d7be0', '#2fa36b'][i]); x.fig(i, px - 6, FEET - 52, 'sit', { h: pp.look.age === 'kid' ? KID * 0.9 : ADULT * 0.85 }); });
+          x.people.slice(0, 2).forEach((pp, i) => { const px = bx - 130 - i * 120; bike(c, px, FEET, x.t, 0.8, ['#3d7be0', '#2fa36b'][i]); x.fig(i, px - 6, FEET - 52, 'sit', { h: heightOf(pp.look) * 0.88 }); });
           bike(c, bx, FEET, x.t, 1);
           x.fig('me', bx - 6, FEET - 62, 'sit');
         });
@@ -869,7 +878,7 @@
       draw(c, x) { x.layer(1, () => { x.fig('me', 270, FEET - 10, 'type'); deskSet(c, 270, FEET - 100, null, x.t); text(c, '✔', 430, 400, 40 + Math.sin(x.t * 5) * 4, { color: '#2fa36b' }); }); } },
     { id: 'playground', name: 'Park', emoji: '🛝', set: 'park', sfx: 'tweet', re: /playground|\bpark\b|\bswings?\b|\bslide\b/i,
       quips: ['Higher! Higher! (Arms tired.)', 'Slide champion of the day.', 'Sandbox engineering at its finest.', 'Fresh air for everyone.', 'Five more minutes. Times six.'],
-      draw(c, x) { x.layer(1, () => { seg(c, [[300, FEET - 10], [340, 420], [500, 420], [540, FEET - 10]], 10, '#e04a5a', 3); const sw = Math.sin(x.t * 2.6) * 0.5; c.save(); c.translate(420, 425); c.rotate(sw); seg(c, [[-20, 0], [-20, 190]], 2.5, '#555', false); seg(c, [[20, 0], [20, 190]], 2.5, '#555', false); rr(c, -34, 186, 68, 12, 4); fillOut(c, '#ffd23f', 3); c.restore(); const sx = 420 - Math.sin(sw) * 190, sy = 425 + Math.cos(sw) * 190; if (x.people[0]) x.fig(0, sx, sy + 4, 'sit', { h: x.people[0].look.age === 'kid' ? KID : ADULT * 0.8 }); x.fig('me', 200, FEET, 'wave'); if (x.people[1]) x.fig(1, 90, FEET + 16, 'cheer'); }); } },
+      draw(c, x) { x.layer(1, () => { seg(c, [[300, FEET - 10], [340, 420], [500, 420], [540, FEET - 10]], 10, '#e04a5a', 3); const sw = Math.sin(x.t * 2.6) * 0.5; c.save(); c.translate(420, 425); c.rotate(sw); seg(c, [[-20, 0], [-20, 190]], 2.5, '#555', false); seg(c, [[20, 0], [20, 190]], 2.5, '#555', false); rr(c, -34, 186, 68, 12, 4); fillOut(c, '#ffd23f', 3); c.restore(); const sx = 420 - Math.sin(sw) * 190, sy = 425 + Math.cos(sw) * 190; if (x.people[0]) x.fig(0, sx, sy + 4, 'sit', { h: Math.min(heightOf(x.people[0].look), ADULT * 0.8) }); x.fig('me', 200, FEET, 'wave'); if (x.people[1]) x.fig(1, 90, FEET + 16, 'cheer'); }); } },
     { id: 'beachday', name: 'Beach day', emoji: '🏖️', set: 'beach', sfx: 'whoosh', re: /beach|ocean|seaside|sand ?castle|lake/i,
       quips: ['Sand everywhere. Even there.', 'Sunscreen: applied. Mostly.', 'Sandcastle: 5 stars.', 'Waves 1, dry clothes 0.', 'Vitamin sea.'],
       draw(c, x) { x.layer(1, () => { seg(c, [[460, FEET], [440, 470]], 5, '#ddd', 2); c.beginPath(); c.moveTo(340, 500); c.quadraticCurveTo(440, 380, 540, 480); c.closePath(); fillOut(c, '#ff5a6e', 3); rr(c, 260, FEET - 70, 90, 60, 4); fillOut(c, '#f2d39a', 3); rr(c, 280, FEET - 110, 50, 40, 4); fillOut(c, '#f2d39a', 3); x.fig('me', 150, FEET, 'cheer'); x.crowd([[400, FEET + 14], [470, FEET + 20]], 'cheer'); }); } },
@@ -941,36 +950,60 @@
   // Who's in a scene: your People who came up (with their looks), and anyone else you mentioned
   // ("with my younger kid") even if you haven't added them yet. At most 3, plus a dog.
   const DOG_RE = /\b(dog|puppy|pup|doggo)\b/i;
-  function peopleIn(text, cast, avatars) {
+  // Your kids: a fixed list (Settings), so "the kids", "my son" and "the younger one" all point at the same
+  // children and a scene never shows more kids than you have. kids = [{ age, gender: 'boy' | 'girl', look }].
+  const DEFAULT_KIDS = [{ age: 12 }, { age: 7 }];
+  function kidSlots(rel, kids) {
+    const n = kids.length;
+    if (!n) return [];
+    const first = (g, dflt) => { const i = kids.findIndex(k => k.gender === g); return [i >= 0 ? i : dflt]; };
+    if (rel === 'kids') return kids.map((k, i) => i);
+    if (rel === 'older') return [0];
+    if (rel === 'younger') return [n - 1];
+    if (rel === 'son') return first('boy', 0);
+    if (rel === 'daughter') return first('girl', Math.min(1, n - 1));
+    return [n - 1]; // "the kid": usually the younger one
+  }
+  function kidLook(kids, i) {
+    const k = kids[i] || {};
+    // Each kid starts with their own outfit, so two kids never look like twins.
+    const girl = k.gender === 'girl';
+    const base = cleanLook({ skin: 2, age: 'kid', hairColor: 'black', top: ['teal', 'orange', 'purple', 'red'][i % 4],
+      hair: girl ? ['pony', 'long', 'bun', 'pony'][i % 4] : ['spiky', 'short', 'curly', 'side'][i % 4] });
+    return Object.assign(cleanLook(Object.assign({}, k.look, { age: 'kid' }), base), { age: 'kid', beard: false, years: Number.isInteger(k.age) ? k.age : 8 });
+  }
+  function peopleIn(text, cast, avatars, kids) {
+    kids = Array.isArray(kids) ? kids : DEFAULT_KIDS;
     const out = [];
     const relsTaken = new Set();
+    const slots = new Set();
+    const addKid = (i, name) => {
+      if (i == null || i >= kids.length || slots.has(i) || out.length >= 3) return;
+      slots.add(i);
+      out.push({ name: name || '', look: kidLook(kids, i), rel: 'kid', slot: i });
+    };
     (cast || []).forEach(p => {
       if (out.length >= 3 || !p.test || !p.test(text)) return;
       if (p.rel) relsTaken.add(p.rel);
-      if (p.rel === 'kids' && !p.look) {
-        out.push({ name: p.name, look: personDefault('kids', p.name, 0), rel: 'kids' });
-        if (out.length < 3) out.push({ name: '', look: personDefault('kids', p.name, 1), rel: 'kids' });
-      } else out.push({ name: p.name, look: cleanLook(p.look, personDefault(p.rel, p.name)), rel: p.rel });
+      if (KID_RELS.has(p.rel)) { kidSlots(p.rel, kids).forEach(i => addKid(i, p.rel === 'kids' ? '' : p.name)); return; }
+      out.push({ name: p.name, look: cleanLook(p.look, personDefault(p.rel, p.name)), rel: p.rel });
     });
     const rels = (Explore && Explore.RELATIONS) || [];
     rels.forEach(r => {
       if (out.length >= 3 || relsTaken.has(r.rel) || !r.re.test(text)) return;
       if (['boss', 'team', 'friends'].includes(r.rel) && out.length) return;
-      // "the kids" and "my son" in one update: the kids already cover him.
-      if ((r.rel === 'son' || r.rel === 'daughter' || r.rel === 'younger' || r.rel === 'older') && relsTaken.has('kids')) return;
       relsTaken.add(r.rel);
+      if (KID_RELS.has(r.rel)) { kidSlots(r.rel, kids).forEach(i => addKid(i)); return; }
       const saved = avatars && avatars['rel:' + r.rel];
-      if (r.rel === 'kids') {
-        out.push({ name: '', look: cleanLook(saved, personDefault('kids', '', 0)), rel: 'kids' });
-        if (out.length < 3) out.push({ name: '', look: personDefault('kids', '', 1), rel: 'kids' });
-      } else if (r.rel === 'parents' || r.rel === 'inlaws' || r.rel === 'team' || r.rel === 'friends') {
+      if (r.rel === 'parents' || r.rel === 'inlaws' || r.rel === 'team' || r.rel === 'friends') {
         out.push({ name: '', look: personDefault(r.rel === 'team' || r.rel === 'friends' ? 'friend' : 'dad', r.rel, 0), rel: r.rel });
         if (out.length < 3) out.push({ name: '', look: personDefault(r.rel === 'team' || r.rel === 'friends' ? 'friend' : 'mom', r.rel, 1), rel: r.rel });
       } else out.push({ name: '', look: cleanLook(saved, personDefault(r.rel, r.rel)), rel: r.rel });
     });
-    // A plain "the kid" or "my kid" counts as one child.
-    if (out.length < 3 && !relsTaken.has('kids') && ![...relsTaken].some(r => KID_RELS.has(r)) && /\b(the|my|our) (kid|child|little one|boy|girl)\b/i.test(text)) out.push({ name: '', look: personDefault('son', 'kid'), rel: 'son' });
-    return out;
+    // A plain "the kid" or "my kid" counts as one of your kids.
+    if (!slots.size && /\b(the|my|our) (kid|child|little one|boy|girl)\b/i.test(text)) kidSlots('kid', kids).forEach(i => addKid(i));
+    // Kids stand in age order, oldest first.
+    return out.filter(p => p.slot == null).concat(out.filter(p => p.slot != null).sort((a, b) => a.slot - b.slot));
   }
   // ---------- Plan ----------
   const dayNum = (k) => Math.round(Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10)) / 86400000);
@@ -987,14 +1020,14 @@
     plan.beats.forEach((b, i) => {
       const text = b.text || b.item || '';
       b.act = activityFor(b.item, text, b.scene && b.scene.id, b.fromText);
-      b.people = peopleIn(text, opts.cast, opts.avatars);
+      b.people = peopleIn(text, opts.cast, opts.avatars, opts.kids);
       b.dog = DOG_RE.test(text);
       if (plan.vibe === 'fun' || plan.vibe === 'sitcom') {
         const a = b.act, k = b.k || 0;
         b.quip = k > 0 ? COUNT_QUIPS[(d + k) % COUNT_QUIPS.length].replace(/\{Name\}/g, a.name).replace(/\{name\}/g, a.name.toLowerCase()).replace(/\{k\}/g, k + 1)
           : a.quips[(d + hash(a.id) + (plan.week ? i : 0)) % a.quips.length];
       }
-      b.people.forEach(pp => { const key = pp.name || (pp.rel + JSON.stringify(pp.look)); const s = seen.get(key) || { pp, n: 0 }; s.n++; seen.set(key, s); });
+      b.people.forEach(pp => { const key = pp.slot != null ? 'kid' + pp.slot : pp.name || (pp.rel + JSON.stringify(pp.look)); const s = seen.get(key) || { pp, n: 0 }; s.n++; seen.set(key, s); });
     });
     const rank = (pp) => (pp.name ? 0 : ['friends', 'team', 'boss'].includes(pp.rel) ? 2 : 1);
     plan.lineup = [...seen.values()].sort((a, b) => rank(a.pp) - rank(b.pp) || b.n - a.n).slice(0, 4).map(s => s.pp);
@@ -1030,7 +1063,7 @@
       if (who === 'me') { look = x.me; seed = 'me'; }
       else if (typeof who === 'number') { const pp = x.people[who]; if (!pp) return null; look = pp.look; name = pp.name; seed = (pp.name || pp.rel || '') + who; idx = who + 1; }
       else { look = who.look; seed = 'x'; idx = 4; }
-      const h = o.h || (look.age === 'kid' ? KID : ADULT);
+      const h = o.h || heightOf(look);
       const tt = x.t + idx * 0.37;
       const ps = Object.assign(typeof pose === 'string' ? (P[pose] || P.stand)(tt, x.p) : (pose || {}), o.pose || {});
       const out = person(c, px, py, h, look, ps, tt, seed);
@@ -1326,12 +1359,12 @@
     const order = all.map((x, i) => i).sort((a, b) => (a === sel) - (b === sel));
     order.forEach(i => {
       const pp = all[i];
-      const h = (pp.look.age === 'kid' ? KID : ADULT) * Math.min(1, (hh - 40) / 330) * (i === sel ? 1.08 : 0.92);
+      const h = heightOf(pp.look) * Math.min(1, (hh - 40) / 330) * (i === sel ? 1.08 : 0.92);
       person(c, gap * (i + 1), hh - 26, h, pp.look, i === sel ? P.wave(0.4) : P.stand(0), 0.4, pp.name);
     });
   }
 
-  const api = { enrich, plan, planPeriod, kindOf, activityFor, peopleIn, drawFrame, drawCover, drawLineup, cleanLook, meDefault, personDefault,
+  const api = { enrich, plan, planPeriod, kindOf, activityFor, peopleIn, kidSlots, kidLook, heightOf, DEFAULT_KIDS, drawFrame, drawCover, drawLineup, cleanLook, meDefault, personDefault,
     ACTS, SETS, SKINS, HAIR_COLORS, OUTFITS, HAIR_STYLES, W, H };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Cartoon = api;

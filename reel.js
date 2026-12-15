@@ -135,9 +135,31 @@
 
   // Your people in a scene: who you named in that update, plus a dog if one came up.
   const DOG_RE = /\b(dog|puppy|pup|doggo)\b/i;
-  function castIn(text, cast) {
+  // Kids: cast entries carry which of your kids they are (slot) and ages; "the kids" already covers "my son",
+  // so a scene never shows more kids than you have.
+  function castIn(text, cast, ages) {
     const out = [];
-    (cast || []).forEach(p => { if (out.length < 2 && p.test && p.test(text)) out.push({ name: p.name, kind: p.kind || 'adult' }); });
+    ages = Array.isArray(ages) && ages.length ? ages : [12, 7];
+    const kidSlots = new Set();
+    (cast || []).forEach(p => {
+      if (out.length >= 2 || !p.test || !p.test(text)) return;
+      const kind = p.kind || 'adult';
+      if (kind === 'kids') {
+        if (ages.every((a, i) => kidSlots.has(i))) return;
+        for (let i = out.length - 1; i >= 0; i--) if (out[i].kind === 'kid') out.splice(i, 1);
+        ages.forEach((a, i) => kidSlots.add(i));
+        out.push({ name: p.name, kind: ages.length > 1 ? 'kids' : 'kid', ages });
+        return;
+      }
+      if (kind === 'kid') {
+        const slot = Number.isInteger(p.slot) ? Math.min(p.slot, ages.length - 1) : ages.length - 1;
+        if (kidSlots.has(slot)) return;
+        kidSlots.add(slot);
+        out.push({ name: p.name, kind, age: ages[slot] });
+        return;
+      }
+      out.push({ name: p.name, kind });
+    });
     if (out.length < 2 && DOG_RE.test(text)) out.push({ name: '', kind: 'dog' });
     return out;
   }
@@ -193,7 +215,7 @@
     if (digest && digest.edited.top3) autoTop.forEach((t, i) => { if (digest.top3[i]) rename.set(I.itemKey(t.text), digest.top3[i].text); });
     let beats = [];
     const used = new Set();
-    const mk = (scene, item, e, mood, top) => ({ scene, item, text: e.text || item, ts: e.ts || e, mood, top, day: dayKey, cast: castIn(e.text || '', opts.cast) });
+    const mk = (scene, item, e, mood, top) => ({ scene, item, text: e.text || item, ts: e.ts || e, mood, top, day: dayKey, cast: castIn(e.text || '', opts.cast, opts.kidAges) });
     list.forEach(e => {
       const a = I.analyze(e);
       a.items.forEach(item => {
@@ -474,6 +496,8 @@
     rrect(c, x - w / 2, y - 15, w, 28, 14, 'rgba(255,255,255,.92)');
     text(c, s, x, y, 18, { weight: 800 });
   }
+  // A kid's height next to an adult's 156: about 107 at 7 years old, 137 at 12.
+  const kidHeight = (age) => Math.round(156 * Math.min(0.95, 0.42 + (Number.isInteger(age) ? age : 7) * 0.038));
   // Up to two of your people stand at the sides of a scene, with name tags.
   function drawCast(c, cast, t, priv, p) {
     if (!cast || !cast.length) return;
@@ -486,16 +510,18 @@
       let headY = GY - 120;
       if (m.kind === 'dog') { dog(c, left ? x + 6 : x - 30, GY, t); headY = GY - 80; }
       else if (m.kind === 'kids') {
-        figure(c, x - 16, GY - bounce, 92, { other: true, color: col, ra: -2.4 + Math.sin(t * 9) * 0.3, face: 'smile' });
-        figure(c, x + 18, GY - Math.abs(Math.sin(t * 5 + 2)) * 10, 82, { other: true, color: CAST_COLORS[(i + 2) % 4], la: 2.4, face: 'smile' });
-        headY = GY - 112;
+        const a = m.ages || [12, 7];
+        const h0 = kidHeight(a[0]), h1 = kidHeight(a[1] != null ? a[1] : a[0]);
+        figure(c, x - 16, GY - bounce, h0, { other: true, color: col, ra: -2.4 + Math.sin(t * 9) * 0.3, face: 'smile' });
+        figure(c, x + 18, GY - Math.abs(Math.sin(t * 5 + 2)) * 10, h1, { other: true, color: CAST_COLORS[(i + 2) % 4], la: 2.4, face: 'smile' });
+        headY = GY - Math.max(h0, h1) - 20;
       } else if (m.kind === 'group') {
         figure(c, x - 14, GY - bounce * 0.5, 130, { other: true, color: col, face: 'smile', ra: -2.3 });
         figure(c, x + 16, GY, 120, { other: true, color: CAST_COLORS[(i + 1) % 4], face: 'smile' });
         headY = GY - 150;
       } else {
         const kid = m.kind === 'kid';
-        const f = figure(c, x, GY - bounce, kid ? 104 : 156, { other: true, color: col, ra: left ? -2.5 + Math.sin(t * 8) * 0.35 : -0.3, la: left ? 0.3 : 2.5 - Math.sin(t * 8) * 0.35, face: 'smile' });
+        const f = figure(c, x, GY - bounce, kid ? kidHeight(m.age) : 156, { other: true, color: col, ra: left ? -2.5 + Math.sin(t * 8) * 0.35 : -0.3, la: left ? 0.3 : 2.5 - Math.sin(t * 8) * 0.35, face: 'smile' });
         headY = f.head[1] - f.head[2] - 22;
       }
       if (!priv && m.name) nameTag(c, m.name.length > 12 ? m.name.slice(0, 11) + '…' : m.name, Math.max(60, Math.min(W - 60, x)), headY);
@@ -1386,7 +1412,7 @@
     let picks = [];
     let moodSum = 0, moodDays = 0, entriesN = 0;
     for (let k = startKey; k <= endKey; k = I.addDays(k, 1)) {
-      const p = plan(allEntries, k, I, { pins: (opts.pins || {})[k], edit: (opts.edits || {})[k], vibe: opts.vibe, cast: opts.cast, priv: opts.priv, look: opts.look, kindOf: opts.kindOf, textScene: opts.textScene });
+      const p = plan(allEntries, k, I, { pins: (opts.pins || {})[k], edit: (opts.edits || {})[k], vibe: opts.vibe, cast: opts.cast, priv: opts.priv, look: opts.look, kindOf: opts.kindOf, textScene: opts.textScene, kidAges: opts.kidAges });
       if (!p.entries) continue;
       entriesN += p.entries; moodSum += p.avg; moodDays++;
       const best = p.beats.find(b => b.top) || p.beats[0];
