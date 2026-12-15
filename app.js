@@ -1795,7 +1795,7 @@ function videosHTML(p) {
   const name = p.kind === 'week' ? 'Week video' : p.kind === 'month' ? 'Month video' : 'Year video';
   return `<div class="card videos">
     <div class="row between"><h2>🎬 Your videos</h2><span class="source">Made on your phone</span></div>
-    <p class="muted small">Funny stick-figure recaps of what you said, with music. Save them to Photos.</p>
+    <p class="muted small">Stick-figure or ✨ cartoon recaps of what you said, with music. Save them to Photos.</p>
     <div class="vbtns">
       <button class="btn" data-act="periodVideo" data-kind="${p.kind}" data-start="${p.start}" data-end="${p.end}">▶ ${esc(name)}</button>
       <button class="btn secondary" data-act="openReel" data-day="${lastDay}">▶ ${esc(dayLabel)}'s video</button>
