@@ -1,6 +1,6 @@
 # Daily Voice backlog: insights, summaries and next improvements
 
-_Last updated 14 Dec 2026 (Epic M: the ✨ Cartoon day video, beside the stick one)._
+_Last updated 15 Dec 2026 (M8: your 2 kids, sized by age, in both day videos)._
 
 **Status:** Chandru picked R1 and R2, then the stick-figure day video (Epic G). All three are **built** in this PR. R3 (AI summaries) and R4 (deeper insights) are parked for later. On 1 Dec, after a day of real use, Chandru's fixes (Epic H) and Claude's top 3 next-level ideas (Epic I) were added, and Chandru said go for all six, on the phone with no AI. Both epics are **built** (see "How it was built" under each).
 
@@ -269,6 +269,8 @@ Chandru, 14 Dec: keep the stick-figure video and add a much richer one, with ava
 | M5 | **People show up without setup** | Anyone you mention ("my younger kid", "my wife", "the kids", "friends") joins that scene even before you add them in People; People you added use their saved looks and name tags. | ✅ |
 | M6 | **A richer picture** | Parallax sets (sky, far, middle, front layers) with the sky and light following the time of each update (sunrise, day, sunset, night with stars), drifting clouds, and a camera move per scene (push in, pull out, pans, drift, tracking for runs and rides). Crossfades between parts. Title with the whole cast waving, chapter cards over a landscape, line of the day on a park bench in a speech bubble, top 3 cards with activity icons, and a curtain-call ending with confetti. | ✅ |
 | M7 | **Captions and music** | Activity chip and a joke card on top (5 jokes per activity, rotated by date), your words revealed word by word at the bottom with the time. A warmer soundtrack: a soft pad and a music-box line on top of the mood-picked track. | ✅ |
+
+| M8 | **Your kids, no more and no less** (15 Dec) | Chandru has 2 kids, about 12 and 7, and a scene showed 3 ("the kids" plus "the younger one" were drawn as different children). Settings → Your cartoon cast now has **Kids** (how many, default 2) and, per kid, **Age** (default 12 and 7) and **Boy or girl**. "The kids", "my son", "my daughter", "the older/younger one" and "the kid" always point at these kids, so a scene never shows more kids than you have, oldest first. Heights follow age (7 is about 70% of an adult, 12 about 88%), and younger kids get a bigger head for their size. Each kid starts with their own outfit. The stick video follows the same rule and sizes. Saved in backups (settings.kids). | ✅ |
 
 Notes: code is in `cartoon.js` (window.Cartoon), which builds on the plan from `reel.js`. reel.js gained four small hooks that leave the stick video as it was: `opts.kindOf` and `opts.textScene` for planning, `plan.draw` / `plan.drawCover` for drawing, `plan.rich` for the extra music layer. Frame check: `node tests/cartoon-frames.mjs <outdir>`. Ruled out for now: photoreal or AI video (paid service, backend and uploading photos), spoken narration (iPhone can't record its own voice into the video).
 

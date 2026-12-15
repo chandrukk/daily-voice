@@ -55,12 +55,42 @@ test('people you mention join the scene, even before you add them', () => {
   assert.ok(p.lineup.length >= 3);
 });
 
-test('your People and their saved looks are used, and you can be customized', () => {
-  const cast = [{ name: 'Maya', rel: 'daughter', test: (t) => /\bMaya\b/.test(t), look: { hair: 'bun', top: 'pink' } }];
-  const p = Cartoon.plan(mk([[16, 0, 'Played tennis with Maya']]), day, I, { cast, me: { hair: 'curly', beard: true, skin: 4 } });
-  const pp = p.beats[0].people[0];
-  assert.equal(pp.name, 'Maya'); assert.equal(pp.look.hair, 'bun'); assert.equal(pp.look.top, 'pink'); assert.equal(pp.look.age, 'kid');
+test('your People and saved looks are used, and you can be customized', () => {
+  const cast = [{ name: 'Maya', rel: 'daughter', test: (t) => /\bMaya\b/.test(t) }, { name: 'Priya', rel: 'wife', test: (t) => /\bPriya\b/.test(t), look: { hair: 'bun', top: 'pink' } }];
+  const kids = [{ age: 12 }, { age: 7, gender: 'girl', look: { hair: 'pony', top: 'yellow' } }];
+  const p = Cartoon.plan(mk([[16, 0, 'Played tennis with Maya and Priya']]), day, I, { cast, kids, me: { hair: 'curly', beard: true, skin: 4 } });
+  const maya = p.beats[0].people.find(x => x.name === 'Maya'), priya = p.beats[0].people.find(x => x.name === 'Priya');
+  assert.equal(maya.slot, 1); assert.equal(maya.look.years, 7); assert.equal(maya.look.hair, 'pony'); assert.equal(maya.look.top, 'yellow');
+  assert.equal(priya.look.hair, 'bun'); assert.equal(priya.look.age, 'adult');
   assert.deepEqual([p.me.hair, p.me.beard, p.me.skin], ['curly', true, 4]);
+});
+
+test('never more kids than you have: 2 kids, aged 12 and 7, sized by age', () => {
+  const cast = [{ name: 'The kids', rel: 'kids', test: (t) => /\bkids\b/.test(t) }, { name: 'The younger one', rel: 'younger', test: (t) => /younger/.test(t) }];
+  const texts = ['Took the kids to the bus stop, the younger one forgot his bag', 'Played with the kids, my son and my daughter, and the older one', 'Played volleyball with my younger kid', 'Took the kid to the park'];
+  texts.forEach(t => {
+    const p = Cartoon.plan(mk([[9, 0, t]]), day, I, { cast });
+    const kids = p.beats[0].people.filter(x => x.look.age === 'kid');
+    assert.ok(kids.length >= 1 && kids.length <= 2, t + ': ' + kids.length);
+    assert.equal(new Set(kids.map(k => k.slot)).size, kids.length, 'each kid once');
+  });
+  const both = Cartoon.plan(mk([[9, 0, texts[0]]]), day, I, { cast }).beats[0].people;
+  assert.deepEqual(both.map(k => k.look.years), [12, 7], 'oldest first');
+  assert.equal(Cartoon.plan(mk([[9, 0, texts[2]]]), day, I, { cast }).beats[0].people[0].look.years, 7, 'younger kid is the 7-year-old');
+  const h12 = Cartoon.heightOf({ age: 'kid', years: 12 }), h7 = Cartoon.heightOf({ age: 'kid', years: 7 }), ha = Cartoon.heightOf({ age: 'adult' });
+  assert.ok(h7 < h12 && h12 < ha && h7 / ha > 0.6 && h7 / ha < 0.75 && h12 / ha > 0.8 && h12 / ha < 0.92, [h7, h12, ha].join());
+  // The title and ending show the whole family once.
+  const day2 = Cartoon.plan(mk([[8, 0, texts[0]], [16, 0, texts[2]], [18, 0, 'Cooked dinner for the kids']]), day, I, { cast });
+  assert.equal(day2.lineup.filter(x => x.look.age === 'kid').length, 2);
+});
+
+test('stick video: the kids and "the younger one" in one update are still 2 kids, sized by age', () => {
+  const cast = [{ name: 'The kids', kind: 'kids', test: (t) => /\bkids\b/.test(t) }, { name: 'The younger one', kind: 'kid', slot: 1, test: (t) => /younger/.test(t) }];
+  const p = Reel.plan(mk([[9, 0, 'Took the kids to the bus stop, the younger one forgot his bag']]), day, I, { cast, kidAges: [12, 7] });
+  assert.deepEqual(p.beats[0].cast.map(c => c.kind), ['kids']);
+  assert.deepEqual(p.beats[0].cast[0].ages, [12, 7]);
+  const q = Reel.plan(mk([[9, 0, 'The younger one and I went for a walk']]), day, I, { cast, kidAges: [12, 7] });
+  assert.equal(q.beats[0].cast[0].age, 7);
 });
 
 test('looks are checked: bad values fall back, kids have no beard', () => {

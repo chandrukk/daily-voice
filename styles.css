@@ -322,6 +322,7 @@ select {
 .card.castcard .swatch { width: 18px; height: 18px; margin: 0; vertical-align: -4px; }
 .card.castcard .segs.wrap .seg:has(.swatch:only-child) { padding: 6px 8px; }
 .reel-opts .segs.kind .seg { font-weight: 700; }
+.castcard .seg.static { flex: 0 0 auto; min-width: 44px; text-align: center; color: var(--text, inherit); font-weight: 800; cursor: default; display: flex; align-items: center; justify-content: center; }
 .reel-bar { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
 .reel-bar span { display: block; height: 100%; width: 0; background: var(--brand); }
 .reel-status { margin: 0; color: var(--muted); }
