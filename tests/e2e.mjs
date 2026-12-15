@@ -91,6 +91,45 @@ check(await sofar.locator('.sofar li').count() >= 2, 'done-so-far list shows');
 check(await sofar.locator('.ms').count() >= 2, 'mood through the day shows emoji with times');
 check(/^You talked about .+ in \d+ update/.test(await sofar.locator('.tagline').innerText()), 'tags read as a sentence');
 check(await page.locator('.wrapcard').count() === 0, 'no wrap-up before the cutoff');
+// Fix the done-so-far list during the day: reword one, take one out, add one. It stays after the day is worked out again.
+{
+  const items = () => page.locator('.daycard .sofar li').allInnerTexts();
+  const before = await items();
+  check(await page.locator('.daycard [data-act="dayEdit"]').count() === 1, 'the day-so-far card has a ✏️ Fix this list button');
+  if (shots) await page.locator('.daycard').screenshot({ path: `${shots}/sofar-before.png` });
+  await page.click('.daycard [data-act="dayEdit"]');
+  const ed = page.locator('.daycard.editing');
+  check(/Fix your day so far/.test(await ed.locator('h2').innerText()), 'the list opens for fixing');
+  const rows = ed.locator('.sfrow');
+  check(await rows.count() >= before.length + 2, 'every line plus empty lines to add');
+  const bus = ed.locator('.sfrow', { has: page.locator('input[value*="bus stop"]') });
+  await bus.locator('[data-act="soFarClear"]').click();
+  check(await bus.evaluate(r => r.classList.contains('gone')), 'tapping ✕ crosses a line out');
+  const report = ed.locator('input[value*="report" i]');
+  await report.fill('Sent the quarterly report to my boss');
+  await ed.locator('input[data-key=""]').first().fill('booked the plumber for Friday');
+  if (shots) await page.locator('.daycard').screenshot({ path: `${shots}/sofar-editing.png` });
+  await page.click('[data-act="soFarSave"]');
+  const after = await items();
+  check(!after.some(t => /bus stop/.test(t)), 'the line taken out is gone');
+  check(after.includes('Sent the quarterly report to my boss'), 'the reworded line shows your words');
+  check(after.includes('Booked the plumber for Friday'), 'the added line shows');
+  check(/Your words/.test(await page.locator('.daycard .source').innerText()), 'the card marks it as your words');
+  if (shots) await page.locator('.daycard').screenshot({ path: `${shots}/sofar-fixed.png` });
+  // Reload: the list is worked out again from the entries, and the fixes are still there.
+  await page.reload(); await page.waitForSelector('.daycard .sofar');
+  const again = await items();
+  check(!again.some(t => /bus stop/.test(t)) && again.includes('Sent the quarterly report to my boss') && again.includes('Booked the plumber for Friday'),
+    'fixes stay after a reload');
+  const d = await page.evaluate(async () => { const m = await __dvGet('dv.meta'); return m && m.dayEdits; });
+  const today = Object.keys(d || {}).pop();
+  check(d && d[today] && d[today].items && d[today].items.drop.length === 1 && Object.keys(d[today].items.fix).length === 1 && d[today].items.add.length === 1,
+    'fixes are saved by line, not as a frozen list');
+  // Back to automatic brings the original list back.
+  await page.click('.daycard [data-act="dayEdit"]');
+  await page.click('[data-act="soFarReset"]');
+  check(JSON.stringify(await items()) === JSON.stringify(before), 'Back to automatic restores the original list');
+}
 // Leave the app open (or come back to it) across the cutoff: the card updates without a reload.
 await page.clock.setFixedTime(atHour(21, 5));
 await page.evaluate(async () => document.dispatchEvent(new Event('visibilitychange')));

@@ -1252,12 +1252,16 @@ function dayCardHTML(k, list) {
   const buttons = `<div class="row end">
       <button class="btn link" data-act="copyClaude" data-kind="day" data-day="${k}">Copy for Claude</button>
     </div>`;
+  if (!final && dayEditing === k) return soFarEditHTML(k, d);
   if (!final) {
-    const done = d.items.slice(0, 6);
+    // Once you've fixed the list it's yours, so show all of it (lines you added are at the end).
+    const done = d.edited.items ? d.items.slice(0, 20) : d.items.slice(0, 6);
+    const more = d.items.length - done.length;
     return `<div class="card daycard" aria-label="Your day so far">
-      <div class="row between"><h2>Your day so far</h2><span class="source">On-device</span></div>
+      <div class="row between"><h2>Your day so far</h2><span class="source">${d.edited.items ? '✏️ Your words' : 'On-device'}</span></div>
       ${videoBtn}
-      ${done.length ? `<h3 class="sub">Done so far</h3><ul class="sofar">${done.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p class="muted small">Nothing done yet. Say what you did and it shows up here.</p>'}
+      ${done.length ? `<h3 class="sub">Done so far</h3><ul class="sofar">${done.map(t => `<li>${esc(t)}</li>`).join('')}</ul>${more > 0 ? `<p class="small muted">and ${more} more</p>` : ''}` : '<p class="muted small">Nothing done yet. Say what you did and it shows up here.</p>'}
+      <div class="row end"><button class="btn link" data-act="dayEdit" data-day="${k}">✏️ ${done.length ? 'Fix this list' : 'Add what you did'}</button></div>
       ${glance}${moodStrip(list)}${tagLine}
       <p class="lockin small">🔒 Your summary and top 3 lock in at ${cutoffLabel()}, when the day is done.</p>
       ${buttons}
@@ -1290,6 +1294,27 @@ function dayCardHTML(k, list) {
     ${d.enough ? '' : '<p class="muted small">Add a few more updates for a fuller summary.</p>'}
     ${today && isWrapped(k) && wrapStreak() > 1 ? `<p class="small">🌙 ${wrapStreak()} evenings in a row</p>` : ''}
     ${buttons}
+  </div>`;
+}
+
+// Fix the "Done so far" list during the day: change the wording, clear a line to take it out, or add what's missing.
+// Kept in meta.dayEdits[k].items by the automatic item, so new entries still add to the list and never undo your fixes.
+function soFarEditHTML(k, d) {
+  const fixes = (editFor(k) && editFor(k).items) || {};
+  const drop = new Set(fixes.drop || []), fix = fixes.fix || {};
+  const row = (key, value, ph) => `<div class="sfrow"><input type="text" class="top3in sfin" data-key="${esc(key)}" value="${esc(value)}" placeholder="${esc(ph)}" aria-label="${esc(ph)}">
+      <button class="btn link sfclear" data-act="soFarClear" aria-label="Take out">✕</button></div>`;
+  const autoRows = d.autoItems.filter(t => !drop.has(I.itemKey(t))).map(t => row(I.itemKey(t), fix[I.itemKey(t)] || t, 'Done so far'));
+  const addRows = (fixes.add || []).concat(['', '']).map(t => row('', t, 'Add something you did'));
+  return `<div class="card daycard editing" aria-label="Fix your day so far">
+    <h2>Fix your day so far</h2>
+    <p class="muted small">Change the wording, tap ✕ to take out what's wrong, or add what's missing at the bottom. Your fixes stay when you add more updates, and your top 3 tonight picks from this list. Your entries stay as they are.</p>
+    ${autoRows.join('')}${addRows.join('')}
+    <div class="row between">
+      <button class="btn link" data-act="soFarReset" data-day="${k}" ${fixes.fix || fixes.drop || fixes.add ? '' : 'disabled'}>Back to automatic</button>
+      <span class="row"><button class="btn link" data-act="dayEditCancel">Cancel</button>
+      <button class="btn" data-act="soFarSave" data-day="${k}">Save</button></span>
+    </div>
   </div>`;
 }
 
@@ -2419,14 +2444,67 @@ document.addEventListener('click', (ev) => {
     case 'dayEditCancel':
       dayEditing = null; render();
       break;
+    case 'soFarClear': {
+      const r = b.closest('.sfrow');
+      if (!r) break;
+      // Tap ✕ to take a line out (it shows crossed out), tap ↺ to keep it after all.
+      const out = r.classList.toggle('gone');
+      r.querySelector('input').disabled = out;
+      b.textContent = out ? '↺' : '✕';
+      b.setAttribute('aria-label', out ? 'Keep it' : 'Take out');
+      break;
+    }
+    case 'soFarSave': {
+      const k = b.dataset.day;
+      const prev = editFor(k) || {};
+      const old = prev.items || {};
+      const auto = I.dayDigest(entriesOn(k), { pins: pinsFor(k), extra: closedOn(k) });
+      const autoText = {};
+      auto.items.forEach(t => { autoText[I.itemKey(t)] = t; });
+      const line = (v) => tidy(v).replace(/[.\s]+$/, '');
+      // Lines taken out earlier aren't in the box, so they stay out.
+      const drop = new Set((old.drop || []).filter(key => autoText[key]));
+      const fix = {}, add = [];
+      document.querySelectorAll('.sfin').forEach(inp => {
+        const key = inp.dataset.key, v = inp.closest('.sfrow.gone') ? '' : line(inp.value);
+        if (key) {
+          if (!v) drop.add(key);
+          else if (v !== autoText[key]) fix[key] = v;
+        } else if (v) add.push(v);
+      });
+      const items = {};
+      if (Object.keys(fix).length) items.fix = fix;
+      if (drop.size) items.drop = [...drop];
+      if (add.length) items.add = add;
+      const edit = Object.assign({}, prev);
+      delete edit.items;
+      if (Object.keys(items).length) edit.items = items;
+      meta.dayEdits = meta.dayEdits || {};
+      if (Object.keys(edit).length) meta.dayEdits[k] = edit; else delete meta.dayEdits[k];
+      saveMeta();
+      dayEditing = null;
+      const changed = JSON.stringify(items) !== JSON.stringify(old);
+      toast(Object.keys(items).length ? 'Saved. Your list stays fixed as you add more.' : changed ? 'Back to the automatic list' : 'No changes');
+      render();
+      break;
+    }
+    case 'soFarReset': {
+      const k = b.dataset.day;
+      const edit = Object.assign({}, editFor(k) || {});
+      delete edit.items;
+      meta.dayEdits = meta.dayEdits || {};
+      if (Object.keys(edit).length) meta.dayEdits[k] = edit; else delete meta.dayEdits[k];
+      saveMeta(); dayEditing = null; toast('Back to the automatic list'); render();
+      break;
+    }
     case 'dayEditSave': {
       const k = b.dataset.day;
-      const auto = I.dayDigest(entriesOn(k), { pins: pinsFor(k), extra: closedOn(k) });
       const prev = editFor(k) || {};
+      const auto = I.dayDigest(entriesOn(k), { pins: pinsFor(k), extra: closedOn(k), edit: prev.items ? { items: prev.items } : null });
       const shown = digestFor(k).summary; // what the box showed when it opened
       const summary = tidy($('#editSummary').value);
       const top3 = [0, 1, 2].map(i => tidy($('#editTop' + i).value).replace(/[.\s]+$/, '')).filter(Boolean);
-      const edit = {};
+      const edit = prev.items ? { items: prev.items } : {};
       // Only keep what really differs from the generated version, so later entries still update the rest.
       // A summary you didn't touch stays automatic, even if it shows your edited top 3.
       const untouched = !prev.summary && summary === tidy(shown);
@@ -2436,7 +2514,7 @@ document.addEventListener('click', (ev) => {
       if (Object.keys(edit).length) meta.dayEdits[k] = edit; else delete meta.dayEdits[k];
       saveMeta();
       dayEditing = null;
-      toast(Object.keys(edit).length ? 'Saved. Your video uses these words.' : 'No changes');
+      toast(edit.summary || edit.top3 ? 'Saved. Your video uses these words.' : 'No changes');
       render();
       break;
     }
