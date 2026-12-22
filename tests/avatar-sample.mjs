@@ -13,18 +13,27 @@ const FPS = 30, DUR = 12.4;
 const stills = process.env.STILLS ? process.env.STILLS.split(',').map(Number) : null;
 await mkdir(join(out, 'f'), { recursive: true });
 const browser = await chromium.launch();
-const page = await browser.newPage();
-page.on('pageerror', e => { console.log('ERROR', e.message); process.exitCode = 1; });
-await page.setContent('<canvas id="c" width="1080" height="1920"></canvas>');
-await page.addScriptTag({ content: await readFile(join(here, '..', 'avatar.js'), 'utf8') });
-await page.addScriptTag({ content: await readFile(join(here, 'avatar-scenes.js'), 'utf8') });
-await page.evaluate(l => { window.film = AvatarScenes(document.getElementById('c'), l); }, look);
+const openPage = async () => {
+  const page = await browser.newPage();
+  page.on('pageerror', e => { console.log('ERROR', e.message); process.exitCode = 1; });
+  await page.setContent('<canvas id="c" width="1080" height="1920"></canvas>');
+  await page.addScriptTag({ content: await readFile(join(here, '..', 'avatar.js'), 'utf8') });
+  await page.addScriptTag({ content: await readFile(join(here, 'avatar-scenes.js'), 'utf8') });
+  await page.evaluate(l => { window.film = AvatarScenes(document.getElementById('c'), l); }, look);
+  return page;
+};
 const times = stills || Array.from({ length: Math.round(DUR * FPS) }, (_, i) => i / FPS);
 const t0 = Date.now();
-for (let i = 0; i < times.length; i += 10) {
-  const got = await page.evaluate(ts => ts.map(t => { film(t); return document.getElementById('c').toDataURL('image/jpeg', 0.93); }), times.slice(i, i + 10));
-  await Promise.all(got.map((d, j) => writeFile(join(out, 'f', String(i + j).padStart(4, '0') + '.jpg'), Buffer.from(d.split(',')[1], 'base64'))));
-}
+// Three pages share the frames.
+let next = 0;
+await Promise.all(Array.from({ length: Math.min(3, Math.ceil(times.length / 10)) }, async () => {
+  const page = await openPage();
+  while (next < times.length) {
+    const i = next; next += 10;
+    const got = await page.evaluate(ts => ts.map(t => { film(t); return document.getElementById('c').toDataURL('image/jpeg', 0.93); }), times.slice(i, i + 10));
+    await Promise.all(got.map((d, j) => writeFile(join(out, 'f', String(i + j).padStart(4, '0') + '.jpg'), Buffer.from(d.split(',')[1], 'base64'))));
+  }
+}));
 console.log(times.length, 'frames', ((Date.now() - t0) / times.length).toFixed(0), 'ms each');
 await browser.close();
 if (!stills) {

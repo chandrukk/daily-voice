@@ -25,7 +25,8 @@
   }
   const alpha = (h, a) => { const p = rgb(h); return `rgba(${p[0]},${p[1]},${p[2]},${a})`; };
   const skinTone = (s) => ({ base: s, dark: mix(s, '#6b1f2a', 0.36), mid: mix(s, '#a3392f', 0.16), light: mix(s, '#fff1d6', 0.36) });
-  const cloth = (s) => ({ base: s, dark: mix(s, '#140f38', 0.42), mid: mix(s, '#1b1545', 0.2), light: mix(s, '#dfe8ff', 0.17) });
+  // Pale cloth gets gentler shadows, or white shirts look striped.
+  const cloth = (s) => { const p = rgb(s), k = 1 - 0.5 * Math.pow((p[0] + p[1] + p[2]) / 765, 3); return { base: s, dark: mix(s, '#140f38', 0.42 * k), mid: mix(s, '#1b1545', 0.2 * k), light: mix(s, '#dfe8ff', 0.17) }; };
 
   // ---------- Shapes ----------
   // A smooth curve through points. Closed shapes join up.
@@ -42,6 +43,8 @@
   function shape(c, pts, fill) { c.beginPath(); spline(c, pts, true); if (fill) { c.fillStyle = fill; c.fill(); } }
   function line(c, pts, col, w) { c.beginPath(); spline(c, pts, false); c.strokeStyle = col; c.lineWidth = w; c.lineCap = 'round'; c.lineJoin = 'round'; c.stroke(); }
   function oval(c, x, y, rx, ry, fill, rot) { c.beginPath(); c.ellipse(x, y, Math.max(0.01, rx), Math.max(0.01, ry), rot || 0, 0, TAU); c.fillStyle = fill; c.fill(); }
+  // Older iPhones have no roundRect of their own.
+  function roundRect(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
   // A soft round glow or shadow.
   function soft(c, x, y, rx, ry, col, a) {
     if (a <= 0.003) return;
@@ -90,12 +93,6 @@
     lh: [-17, 43, 3], rh: [17, 43, 3], lf: [-6, 0, 0], rf: [6, 0, 0], lt: 0, rt: 0,
     lhs: 0, rhs: 0, la: null, ra: null, hy: 0, hp: 0, hr: 0, sway: 0
   };
-  const mixPose = (a, b, k) => {
-    const o = {};
-    Object.keys(POSE).forEach(p => { const x = a[p] == null ? POSE[p] : a[p], y = b[p] == null ? POSE[p] : b[p]; o[p] = Array.isArray(x) && Array.isArray(y) ? x.map((v, i) => lerp(v, y[i], k)) : typeof x === 'number' && typeof y === 'number' ? lerp(x, y, k) : (k < 0.5 ? x : y); });
-    return o;
-  };
-  const mixFace = (a, b, k) => { const o = {}; Object.keys(FACE).forEach(p => { o[p] = lerp(a[p] == null ? FACE[p] : a[p], b[p] == null ? FACE[p] : b[p], k); }); return o; };
 
   // ---------- Skeleton ----------
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -124,7 +121,7 @@
     const tw = (px, pz, a) => [px * Math.cos(a) + pz * Math.sin(a), -px * Math.sin(a) + pz * Math.cos(a)];
     const long = look.outfit === 'jacket', slv = long ? cloth(look.jacket) : sh, trim = cloth(look.trim), shX = (long ? 12.2 : 11.6) * b;
     const [lsx, lsz] = tw(-shX, 0, pose.twist), [rsx, rsz] = tw(shX, 0, pose.twist);
-    const sd = Math.abs(sy) > 0.45 ? 24.6 : 27, LS = up(lsx, sd + pose.breathe * 0.5, lsz), RS = up(rsx, sd + pose.breathe * 0.5, rsz);
+    const sd = lerp(25.6, 24.6, smooth((Math.abs(sy) - 0.2) / 0.5)), LS = up(lsx, sd + pose.breathe * 0.5, lsz), RS = up(rsx, sd + pose.breathe * 0.5, rsz);
     const LH = [-5, hipH + 1, 0], RH = [5, hipH + 1, 0];
 
     const legs = [[LH, pose.lf, pose.lt], [RH, pose.rf, pose.rt]].map(([hip, f, t]) => {
@@ -143,7 +140,8 @@
       const T = L.t, h3 = [L.ank[0], L.ank[1] - 2.3 + Math.sin(T) * -3.2, L.ank[2] - 3 * Math.cos(T)], t3 = [L.ank[0] * 1.12, L.ank[1] - 2.6 + Math.sin(T) * 8.5, L.ank[2] + 8.8 * Math.cos(T)];
       const hl = pj(h3), to = pj(t3), so = cloth(look.shoes);
       const st = far ? { base: so.mid, dark: so.dark, light: so.base } : so;
-      tube(c, [[hl[0], hl[1] + 1.5], [to[0], to[1] + 1.5]], () => 2.5, { base: '#ffffff', dark: '#8f8a9c', light: '#ffffff' }, { n: 4 });
+      tube(c, [[hl[0], hl[1] + 1.5], [to[0], to[1] + 1.5]], () => 2.5, { base: '#e6dccb', dark: '#8d8290', light: '#f4ecdf' }, { n: 5 });
+      tube(c, [[hl[0], hl[1] - 1], [L.f[0], L.f[1] - 0.8]], () => 3, st, { n: 7 });
       tube(c, [[L.f[0], L.f[1] - 0.5], [lerp(hl[0], to[0], 0.4), lerp(hl[1], to[1], 0.4) - 0.6], [to[0], to[1]]], (k) => lerp(3.9, 3.1, k), st, { n: 7 });
       c.save(); c.globalAlpha = 0.5;
       for (let i = 0; i < 3; i++) { const k = 0.42 + i * 0.14, px = lerp(hl[0], to[0], k), py = lerp(hl[1], to[1], k) - 3.4 + i * 0.35; line(c, [[px - 1.3, py + 0.3], [px, py - 0.2], [px + 1.3, py + 0.3]], '#7d7890', 0.5); }
@@ -153,48 +151,57 @@
       const e = pts[pts.length - 1], d = pts[pts.length - 2], an = Math.atan2(e[1] - d[1], e[0] - d[0]);
       c.save(); c.translate(e[0], e[1]); c.rotate(an - Math.PI / 2);
       c.fillStyle = tone.dark; c.beginPath(); c.ellipse(0, 0, 4.1, 1.4, 0, 0, TAU); c.fill();
-      c.fillStyle = tone.light; c.beginPath(); c.roundRect(-4.3, -2.6, 8.6, 2.8, 1); c.fill(); c.restore();
+      c.fillStyle = tone.light; c.beginPath(); roundRect(c, -4.3, -2.6, 8.6, 2.8, 1); c.fill(); c.restore();
       const kn = pts[8]; line(c, [[kn[0] - 3.4, kn[1] - 1], [kn[0], kn[1] + 0.6], [kn[0] + 3, kn[1] - 0.8]], alpha(tone.dark, 0.5), 0.6);
     };
-    const drawArm = (A, far) => {
+    // An arm that crosses the chest is drawn twice: all of it behind the body, then from the elbow down in front.
+    const drawArm = (A, far, part) => {
       const tone = far ? { base: slv.mid, dark: slv.dark, light: slv.base } : slv;
       const skT = far ? { base: sk.mid, dark: sk.dark, light: sk.base } : sk;
-      const pts = bend(A.S, A.E, A.D, 14), m = pts.length;
-      hand(c, A.D, A.ang == null ? Math.atan2(A.D[1] - A.E[1], A.D[0] - A.E[0]) : A.ang, A.hs, A.side, skT, o.grip && o.grip[A.side < 0 ? 0 : 1]);
-      const cuff = (at, back, w, col) => { const an = Math.atan2(at[1] - back[1], at[0] - back[0]); c.save(); c.translate(at[0], at[1]); c.rotate(an); const g = c.createLinearGradient(0, -w, 0, w); g.addColorStop(0, col.light); g.addColorStop(0.45, col.base); g.addColorStop(1, col.dark); c.fillStyle = g; c.beginPath(); c.roundRect(-1.4, -w, 3, w * 2, 1.2); c.fill(); c.restore(); };
+      const lower = part === 'lower', pts = bend(A.S, A.E, A.D, 14), m = pts.length;
+      const paw = () => { if (part !== 'upper') hand(c, A.D, A.ang == null ? Math.atan2(A.D[1] - A.E[1], A.D[0] - A.E[0]) : A.ang, A.hs, A.side, skT, o.grip && o.grip[A.side < 0 ? 0 : 1]); };
+      const toViewer = A.D[2] - A.E[2] > 9;
+      if (!toViewer) paw();
+      const cuff = (at, back, w, col) => { const an = Math.atan2(at[1] - back[1], at[0] - back[0]); c.save(); c.translate(at[0], at[1]); c.rotate(an); const g = c.createLinearGradient(0, -w, 0, w); g.addColorStop(0, col.light); g.addColorStop(0.45, col.base); g.addColorStop(1, col.dark); c.fillStyle = g; c.beginPath(); roundRect(c, -1.4, -w, 3, w * 2, 1.2); c.fill(); c.restore(); };
+      // Part of a limb, keeping the width it has in the whole.
+      const run = (q, i0, w, t) => { const f0 = i0 / (q.length - 1); tube(c, q.slice(i0), (k) => w(lerp(f0, 1, k)), t, { cap0: i0 !== 2, cap1: !long }); };
       if (long) {
         const end = [lerp(A.E[0], A.D[0], 0.9), lerp(A.E[1], A.D[1], 0.9)], q = bend(A.S, A.E, end, 14);
-        tube(c, q, (k) => lerp(5 * b, 3.5, Math.pow(k, 0.7)), tone, { cap1: false });
+        run(q, lower ? 8 : 0, (k) => lerp(5.2 * b, 3.5, Math.pow(k, 0.7)), tone);
         cuff(q[q.length - 1], q[q.length - 2], 3.6, trim);
-        const el = q[8]; [[-1.2, 0], [1.4, 0.8]].forEach(z => line(c, [[el[0] - 2.8, el[1] - 1.6 + z[0]], [el[0], el[1] - 0.4 + z[0]], [el[0] + 2.4, el[1] - 1.2 + z[0]]], alpha(tone.dark, 0.6), 0.5));
+        const el = q[8]; if (!lower) [[-1.2, 0], [1.4, 0.8]].forEach(z => line(c, [[el[0] - 2.8, el[1] - 1.6 + z[0]], [el[0], el[1] - 0.4 + z[0]], [el[0] + 2.4, el[1] - 1.2 + z[0]]], alpha(tone.dark, 0.6), 0.5));
+        // The tan yoke runs over the shoulder.
+        if (!lower) { const y1 = [lerp(A.S[0], A.E[0], 0.24), lerp(A.S[1], A.E[1], 0.24)], tr = far ? { base: trim.mid, dark: trim.dark, light: trim.base } : trim; tube(c, [A.S, y1], () => 5.35 * b, tr, { cap1: false }); const an = Math.atan2(y1[1] - A.S[1], y1[0] - A.S[0]) + Math.PI / 2, r = 5.3 * b; line(c, [[y1[0] - Math.cos(an) * r, y1[1] - Math.sin(an) * r], [y1[0] + Math.cos(an) * r, y1[1] + Math.sin(an) * r]], alpha('#140c30', 0.4), 0.7); }
       } else {
-        tube(c, pts.slice(2), (k) => lerp(3.7 * b, 2.4, k), skT, { cap0: false });
-        const w0 = pts[m - 2], w1 = pts[m - 1];
-        if (A.side < 0) { const X = lerp(w0[0], w1[0], 0.62), Y = lerp(w0[1], w1[1], 0.62), a = Math.atan2(w1[1] - w0[1], w1[0] - w0[0]); c.save(); c.translate(X, Y); c.rotate(a); c.fillStyle = '#2a2733'; c.beginPath(); c.roundRect(-1, -2.8, 2, 5.6, 0.8); c.fill(); oval(c, 0, -0.4, 1.6, 1.6, '#e9edf5'); oval(c, 0, -0.4, 1.2, 1.2, '#3b4560'); c.restore(); }
-        const e = [lerp(A.S[0], A.E[0], 0.72), lerp(A.S[1], A.E[1], 0.72)];
-        tube(c, [A.S, [lerp(A.S[0], e[0], 0.5), lerp(A.S[1], e[1], 0.5)], e], (k) => lerp(5.2, 4.9, k) * b, tone, { cap1: false });
-        cuff(e, A.S, 4.95 * b, tone);
+        run(pts, lower ? 7 : 2, (k) => lerp(4 * b, 2.4, k), skT);
+        if (A.side < 0) { const X = lerp(A.E[0], A.D[0], 0.7), Y = lerp(A.E[1], A.D[1], 0.7), a = Math.atan2(A.D[1] - A.E[1], A.D[0] - A.E[0]); c.save(); c.translate(X, Y); c.rotate(a); c.fillStyle = '#2a2733'; c.beginPath(); roundRect(c, -1, -2.8, 2, 5.6, 0.8); c.fill(); oval(c, 0, -0.4, 1.6, 1.6, '#e9edf5'); oval(c, 0, -0.4, 1.2, 1.2, '#3b4560'); c.restore(); }
+        if (!lower) {
+          const e = [lerp(A.S[0], A.E[0], 0.72), lerp(A.S[1], A.E[1], 0.72)];
+          tube(c, [A.S, [lerp(A.S[0], e[0], 0.5), lerp(A.S[1], e[1], 0.5)], e], (k) => lerp(5.2, 4.9, k) * b, tone, { cap1: false });
+          cuff(e, A.S, 4.95 * b, tone);
+        }
       }
-      // Blend the shoulder into the body, so the sleeve does not look stuck on.
-      if (A.front) soft(c, A.S[0] - A.side * 3.2 * cy, A.S[1] + 2.4, 6.4, 5.6, long ? trim.base : tone.base, long ? 0 : 1);
+      if (toViewer) paw();
     };
+    const sideOn = Math.abs(sy) > 0.45;
 
     if (!o.bust) { drawLeg(legs[0], Math.abs(sy) > 0.35); drawLeg(legs[1], false); }
-    arms.filter(a => !a.front).forEach(a => drawArm(a, Math.abs(sy) > 0.5));
+    arms.forEach(a => { if (!a.front) drawArm(a, Math.abs(sy) > 0.5); else if (!sideOn) drawArm(a, false, 'upper'); });
     torso(c, look, pose, { pj, up, cy, sy, sh, sk, b, hipH, long, slv, trim });
     // Neck and head turn a bit on their own.
     const nk = pj(up(0, 29, 0.5)), hd = pj(up(0, 47, 2.2));
-    const HR = 12 * look.head, hyaw = clamp(pose.yaw + pose.hy, -0.78, 0.78);
+    const HR = 12 * look.head, hyaw = clamp(pose.yaw + pose.hy, -0.62, 0.62);
     const hc = [hd[0] + Math.sin(hyaw) * 1.2 + pose.hr * 6, hd[1] + pose.hp * 2.5];
     tube(c, [[nk[0], nk[1] - 1], [lerp(nk[0], hc[0], 0.5), lerp(nk[1], hc[1], 0.45)]], () => 5 * b, { base: sk.mid, dark: sk.dark, light: sk.base }, { cap0: true, cap1: false });
     collar(c, look, nk, { sh, sk, sy, cy, b, long, slv, trim });
-    const front = arms.filter(a => a.front), over = o.handsOverFace;
-    if (!over) front.forEach(a => { if (a.D[1] > nk[1] + 2) drawArm(a, false); });
+    // Hands near the face, or holding something, go in front of the head.
+    const front = arms.filter(a => a.front), late = (a) => o.held || a.D[1] <= nk[1] + 2, part = sideOn ? undefined : 'lower';
+    front.forEach(a => { if (!late(a)) drawArm(a, false, part); });
     c.save(); c.translate(hc[0], hc[1]); c.rotate(pose.hr); c.scale(HR, HR);
     head(c, look, face, hyaw, pose.hp, pose.sway, sk);
     c.restore();
     if (o.held) o.held(c, arms.map(a => a.D));
-    front.forEach(a => { if (over || a.D[1] <= nk[1] + 2) drawArm(a, false); });
+    front.forEach(a => { if (late(a)) drawArm(a, false, part); });
     c.restore();
     return { head: [x + (pose.x + hc[0]) * s, y + hc[1] * s, HR * s] };
   }
@@ -231,7 +238,6 @@
     } else {
       line(c, [f(29, 1.6), f(17, 1.6), f(16.4, -1.6), f(29, -1.6)], alpha(sh.dark, 0.4), 0.35);
       [26, 22.4, 18.8].forEach(h => { const p = f(h, 0); oval(c, p[0], p[1], 0.62 * cy, 0.62, '#fbf8f2'); });
-      const lg = f(20, 7.6); oval(c, lg[0], lg[1], 1.1 * cy, 1.1, alpha(sh.dark, 0.55));
     }
     [[-12, 6, -8, 4], [12, 7, 7.5, 4], [-12.5, 23, -9.5, 18], [12.5, 23, 9.5, 18], [11.5, 13, 8, 11], [-11, 13.5, -8, 12]].forEach(q => { const a = f(q[1], q[0]), e = f(q[3], q[2]); line(c, [a, [(a[0] + e[0]) / 2, (a[1] + e[1]) / 2 + 0.8], e], alpha(sh.dark, 0.4), 0.7); });
     soft(c, R[0][0] + 2, R[0][1] + 3, 11, 6, '#140c30', 0.4);
@@ -242,7 +248,7 @@
     const { sh, sk, sy, cy, b } = k, x = nk[0] + sy * 1.5, y = nk[1] - 0.6;
     const flap = (pts, tone, d) => { c.beginPath(); pts.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath(); const g = c.createLinearGradient(pts[0][0], y, pts[2][0], y + 9); g.addColorStop(0, d < 0 ? tone.light : tone.base); g.addColorStop(1, d < 0 ? tone.base : tone.mid); c.fillStyle = g; c.strokeStyle = d < 0 ? tone.base : tone.mid; c.lineJoin = 'round'; c.lineWidth = 1.1; c.stroke(); c.fill(); };
     // The bare V under the chin, and a chain if they wear one.
-    c.save(); c.beginPath(); c.moveTo(x - 4.6, y - 2); c.lineTo(x + 4.6 , y - 2); c.lineTo(x + sy * 1.2, y + 7.5); c.closePath(); c.fillStyle = sk.mid; c.fill(); c.clip(); soft(c, x + 1, y - 1.5, 7, 5, sk.dark, 0.9);
+    c.save(); c.beginPath(); c.moveTo(x - 4.6, y - 2); c.lineTo(x + 4.6 , y - 2); c.lineTo(x + sy * 1.2, y + 6.3); c.closePath(); c.fillStyle = sk.mid; c.fill(); c.clip(); soft(c, x + 1, y - 1.5, 7, 5, sk.dark, 0.9);
     if (look.chain) line(c, [[x - 4.4, y - 1], [x - 1.8, y + 3.2], [x + sy, y + 4.2], [x + 1.8, y + 3.2], [x + 4.4, y - 1]], '#d9aa4a', 0.42);
     c.restore();
     const sq = (d) => clamp(cy + d * sy * 0.45, 0.3, 1.1);
@@ -268,10 +274,10 @@
   // ---------- Head ----------
   // Drawn at size 1: about 0.92 to each side, -1.1 at the top, 1.08 at the chin. Features sit on a ball, so the face can turn.
   function head(c, look, face, yaw, pitch, sway, sk) {
-    const Y = clamp(yaw, -0.78, 0.78), s = Math.sin(Y), fw = look.faceW;
+    const Y = clamp(yaw, -0.62, 0.62), s = Math.sin(Y), fw = look.faceW;
     const pt = (lon, lat) => [0.92 * fw * Math.sin(lon + Y) * Math.cos(lat * 0.6), 0.02 - 1.13 * Math.sin(lat - pitch * 0.45)];
     const sx = (lon) => Math.max(0.12, Math.cos(lon + Y));
-    const hairC = mix(look.hairColor, '#b9b4bb', look.grey * 0.8), hc = { base: hairC, dark: mix(hairC, '#07040c', 0.55), light: mix(hairC, '#b98a72', 0.34) };
+    const hairC = mix(look.hairColor, '#b9b4bb', look.grey * 0.8), hc = { base: hairC, dark: mix(hairC, '#07040c', 0.55), light: mix(hairC, '#93838a', 0.32) };
     const j = look.jaw, ch = look.chin, op = face.open * 0.05, sm = face.smile;
     const side = (d) => { const n = d * s; return [[d * 0.88 * fw, -0.4], [d * (0.9 - n * 0.06) * fw, 0], [d * ((0.875 + sm * 0.015) * look.cheek - n * 0.09) * fw + s * 0.03, 0.42], [d * (0.77 * j - n * 0.12) * fw + s * 0.1, 0.8 + op], [d * (0.46 * j - n * 0.07) + s * 0.2, 1.1 * ch + op]]; };
     const l = side(-1), r = side(1);
@@ -354,7 +360,7 @@
     line(c, [[x - w * 1.42 - s * 0.04, y - 0.01], [x - w * 1.5 - s * 0.04, y + 0.06], [x - w * 1.2 - s * 0.04, y + 0.11]], alpha(sk.dark, 0.7), 0.022);
     line(c, [[x + w * 1.42 - s * 0.04, y - 0.01], [x + w * 1.5 - s * 0.08, y + 0.06], [x + w * 1.2 - s * 0.04, y + 0.11]], alpha(sk.dark, 0.7), 0.022);
     // Bridge and tip as one shape.
-    const g = c.createRadialGradient(x - w * 0.35, y - 0.05, 0.01, x, y, w * 2); g.addColorStop(0, sk.light); g.addColorStop(0.45, sk.base); g.addColorStop(1, alpha(sk.base, 0));
+    const g = c.createRadialGradient(x - w * 0.35, y - 0.05, 0.01, x, y, w * 1.5); g.addColorStop(0, sk.light); g.addColorStop(0.5, sk.base); g.addColorStop(1, alpha(sk.base, 0));
     const bx = b[0] + s * 0.07; c.save(); shape(c, [[bx, b[1] + 0.02], [bx + 0.07, b[1] + 0.12], [x + w * 0.7, y - 0.07], [x + w * 0.84, y + 0.05], [x + w * 0.35, y + 0.125], [x - w * 0.35, y + 0.125], [x - w * 0.84, y + 0.05], [x - w * 0.7, y - 0.07], [bx - 0.07, b[1] + 0.12]], g); c.clip(); soft(c, x + d * w * 0.8, y - 0.03, w * 0.6, 0.22, sk.dark, 0.35); c.restore();
     const ink = mix(sk.dark, '#1c070b', 0.6);
     [-1, 1].forEach(q => line(c, [[x + q * w * 0.95, y + 0.085], [x + q * w * 0.62, y + 0.075], [x + q * w * 0.34, y + 0.115]], ink, 0.034));
@@ -415,7 +421,7 @@
       if (st === 'wire') { // flat top and bottom with cut corners
         const q = [[-1, 0.12], [-0.86, -0.55], [-0.5, -1], [0.45, -1], [0.84, -0.62], [1, -0.05], [0.84, 0.6], [0.45, 1], [-0.5, 1], [-0.86, 0.62]].map(p => [x + d * p[0] * w, y + p[1] * h]);
         const n = q.length; for (let i = 0; i <= n; i++) { const a = q[i % n], b = q[(i + 1) % n], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; i ? c.quadraticCurveTo(a[0], a[1], m[0], m[1]) : c.moveTo(m[0], m[1]); }
-      } else if (st === 'square') c.roundRect(x - w, y - h, w * 2, h * 2, 0.1); else c.ellipse(x, y, w, h, 0, 0, TAU);
+      } else if (st === 'square') roundRect(c, x - w, y - h, w * 2, h * 2, 0.1); else c.ellipse(x, y, w, h, 0, 0, TAU);
       c.closePath(); return [x, y, w, h];
     };
     const bx = E.map(e => {
@@ -543,7 +549,7 @@
   // Mouth movement for talking: opens and rounds unevenly, like syllables.
   function talk(t) { const a = Math.abs(Math.sin(t * 9.2)) * (0.55 + 0.45 * Math.sin(t * 3.7 + 1)), r = 0.5 + 0.5 * Math.sin(t * 5.3); return { open: 0.08 + a * 0.55, round: r * 0.55 }; }
 
-  const api = { person, head, LOOK, POSE, FACE, mixPose, mixFace, walk, blink, talk, soft, spline, shape, line, oval, tube, mix, alpha, cloth, smooth, lerp, clamp };
+  const api = { person, head, LOOK, POSE, FACE, walk, blink, talk, soft, spline, shape, line, oval, tube, mix, alpha, cloth, smooth, lerp, clamp };
   root.Avatar = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
