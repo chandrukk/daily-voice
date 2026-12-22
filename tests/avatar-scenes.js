@@ -94,7 +94,7 @@ window.AvatarScenes = function (canvas, look) {
   }
 
   // Scene 2: coffee at home, close enough to see the face work.
-  const home = Object.assign({}, look, { outfit: 'polo', glasses: 'none', glassTint: '' });
+  const home = Object.assign({}, look, { outfit: 'polo', glasses: 'none', glassTint: '' }, look.home || {});
   function coffee(t) {
     const push = go(t, 0, 6), k = 1.04 + push * 0.05;
     c.save(); c.translate(W / 2, H / 2); c.scale(k, k); c.translate(-W / 2, -H / 2); c.imageSmoothingQuality = 'high'; c.drawImage(kitchen, -60 - push * 14, 0, W + 120, H); c.restore();

@@ -79,9 +79,9 @@
   // ---------- Looks ----------
   const LOOK = {
     skin: '#d99a6c', hairColor: '#2a1d1c', eyeColor: '#5a3420', lip: '#b5564f', // lens and frame colors: glassTint, frame
-    faceW: 1, jaw: 1, chin: 1, cheek: 1, eye: 1, eyeGap: 1, brow: 1, nose: 1, noseL: 1, ear: 1, mouth: 1,
+    faceW: 1, jaw: 1, chin: 1, cheek: 1, eye: 1, eyeOpen: 1, eyeGap: 1, brow: 1, browY: 0, fringe: 0, nose: 1, noseL: 1, ear: 1, mouth: 1,
     hair: 'short', hairline: 0, grey: 0, beard: 'none', glasses: 'none',
-    glassTint: '', frame: '#1d1a26',
+    collar: '', glassTint: '', frame: '#1d1a26',
     outfit: 'polo', shirt: '#8fb9e6', jacket: '#2b3247', trim: '#8c7a5e', chain: false, pants: '#3a4766', shoes: '#f0ece4', build: 1, head: 1
   };
   const FACE = { smile: 0.45, open: 0, wide: 0, blink: 0, squint: 0, browUp: 0, frown: 0, lookX: 0, lookY: 0, round: 0 };
@@ -247,7 +247,7 @@
     c.restore();
     const sq = (d) => clamp(cy + d * sy * 0.45, 0.3, 1.1);
     [-1, 1].forEach(d => { const q = sq(d), X = (v) => x + d * v * q; if (k.long) flap([[X(6 * b), y - 3.6], [X(10.5 * b), y - 0.4], [X(12.2 * b), y + 6.5], [X(8.6), y + 11], [X(4.4), y + 7]], k.trim, d); if (k.long) line(c, [[X(9.4), y + 0.4], [X(10.8), y + 6.2], [X(8.3), y + 9.4], [X(5.4), y + 6.6]], alpha(k.trim.dark, 0.5), 0.28); });
-    [-1, 1].forEach(d => { const q = sq(d), X = (v) => x + d * v * q; flap([[X(4.9 * b), y - 3.2], [X(6.6 * b), y - 0.6], [X(6.6), y + 5], [X(3.4), y + 6.6], [X(0.9), y + 6.2], [X(3.9), y + 0.6]], sh, d); line(c, [[X(6), y + 4.7], [X(3.3), y + 6], [X(1.5), y + 5.8]], alpha(sh.dark, 0.5), 0.25); });
+    [-1, 1].forEach(d => { const q = sq(d), X = (v) => x + d * v * q; flap([[X(4.9 * b), y - 3.2], [X(6.6 * b), y - 0.6], [X(6.6), y + 5], [X(3.4), y + 6.6], [X(0.9), y + 6.2], [X(3.9), y + 0.6]], sh, d); if (look.collar) flap([[X(4.6 * b), y - 3], [X(5.4 * b), y - 1], [X(4.4), y + 1.6], [X(1.4), y + 5.6], [X(0.9), y + 5.4], [X(3.7), y + 0.4]], cloth(look.collar), d); line(c, [[X(6), y + 4.7], [X(3.3), y + 6], [X(1.5), y + 5.8]], alpha(sh.dark, 0.5), 0.25); });
   }
 
   // hs: 0 relaxed, 1 open with spread fingers, 2 holding something.
@@ -316,7 +316,7 @@
   }
 
   function eye(c, look, face, e, s, sk) {
-    const [x, y] = e.p, d = e.d, w = 0.2 * look.eye * Math.pow(e.k, 0.7), h = 0.155 * look.eye * (1 + face.wide * 0.3);
+    const [x, y] = e.p, d = e.d, w = 0.2 * look.eye * Math.pow(e.k, 0.7), h = 0.155 * look.eye * look.eyeOpen * (1 + face.wide * 0.3);
     const shut = clamp(face.blink, 0, 1), sq = clamp(face.squint + face.smile * 0.3, 0, 1), ink = mix(sk.dark, '#12070d', 0.85);
     const top = lerp(-h * (1 - sq * 0.12), h * 0.45, shut), bot = lerp(h * 0.78, h * 0.5, Math.max(shut * 0.5, sq));
     const arc = (amp, tilt) => { const o = []; for (let i = 0; i <= 8; i++) { const q = -1 + i / 4; o.push([x + q * w, y + amp * Math.pow(1 - Math.pow(Math.abs(q), 2.3), 0.75) - d * q * tilt + 0.012]); } return o; };
@@ -340,7 +340,7 @@
   }
   function brow(c, look, face, e, hc) {
     const [x, y0] = e.p, d = e.d, k = Math.pow(e.k, 0.75), w = 0.3 * k, t = 0.05 * look.brow;
-    const y = y0 - 0.25 - face.browUp * 0.11 + face.frown * 0.05, X = (q) => x + d * q * w, f = face.frown * 0.07;
+    const y = y0 - 0.25 + look.browY - face.browUp * 0.11 + face.frown * 0.05, X = (q) => x + d * q * w, f = face.frown * 0.07;
     shape(c, [[X(-0.85), y - t * 0.4 + f], [X(-0.3), y - 0.045 - t * 0.7], [X(0.35), y - 0.05 - t * 0.6], [X(1.02), y + 0.05], [X(0.4), y + 0.005 + t * 0.3], [X(-0.3), y + t * 0.6], [X(-0.82), y + 0.03 + f + t * 0.6]], hc.dark);
     c.save(); c.globalAlpha = 0.45; for (let i = 0; i < 8; i++) { const q = -0.75 + i * 0.2; line(c, [[X(q), y + 0.025], [X(q + 0.16), y - 0.05]], hc.light, 0.009); } c.restore();
   }
@@ -496,29 +496,31 @@
     const rnd = (i) => { const v = Math.sin(i * 127.1 + 11.7) * 43758.5; return v - Math.floor(v); }, hl = look.hairline * 0.2, sw = sway * 0.03;
     // The mass underneath, with sideburns running down in front of the ears.
     const X = (v) => clamp(v, -0.96 * fw, 0.96 * fw);
-    const f = [pt(1.5, -0.3), pt(1.3, -0.26), pt(1.24, 0.12), pt(1.14, 0.36), pt(0.86, 0.6 + hl), pt(0.42, 0.7 + hl), pt(0, 0.6 + hl), pt(-0.42, 0.54 + hl), pt(-0.85, 0.5 + hl), pt(-1.14, 0.34), pt(-1.24, 0.12), pt(-1.3, -0.26), pt(-1.5, -0.3)].map((p, i) => [X(p[0]), i < 3 && s > 0.3 ? Math.min(p[1], -0.3 - i * 0.1) : i > 9 && s < -0.3 ? Math.min(p[1], -0.3 - (12 - i) * 0.1) : p[1]]);
+    const f = [pt(1.5, -0.3), pt(1.3, -0.26), pt(1.24, 0.12), pt(1.14, 0.36), pt(0.86, 0.6 + hl), pt(0.42, 0.7 + hl + look.fringe * 0.07), pt(0, 0.6 + hl + look.fringe * 0.06), pt(-0.42, 0.54 + hl), pt(-0.85, 0.5 + hl), pt(-1.14, 0.34), pt(-1.24, 0.12), pt(-1.3, -0.26), pt(-1.5, -0.3)].map((p, i) => [X(p[0]), i < 3 && s > 0.3 ? Math.min(p[1], -0.3 - i * 0.1) : i > 9 && s < -0.3 ? Math.min(p[1], -0.3 - (12 - i) * 0.1) : p[1]]);
     const o = []; for (let i = 0; i <= 14; i++) { const a = Math.PI * (1 + i / 14), q = Math.sin(i / 14 * Math.PI); o.push([Math.cos(a) * (1.0 + 0.1 * q) * fw + sw * q * 2, -0.12 + Math.sin(a) * (1.02 + 0.16 * q)]); }
     c.save(); shape(c, o.concat(f));
     const g = c.createRadialGradient(-0.4, -1.0, 0.05, -0.1, -0.6, 1.2); g.addColorStop(0, hc.base); g.addColorStop(1, hc.dark); c.fillStyle = g; c.fill(); c.restore();
     const tone = (x, y, r) => { const lit = clamp(0.62 - x * 0.45 - (y + 0.75) * 0.4 + (r - 0.5) * 0.5, 0, 1); return [mix(hc.dark, hc.base, lit), mix(hc.base, hc.light, lit * 0.62)]; };
     // Crown and outline: locks lean over and lift at the ends.
     for (let i = 0; i < 24; i++) {
-      const k = i / 23, a = Math.PI * (1.02 + k * 0.96), r = rnd(i), h = Math.sin(a) * -1, x = Math.cos(a) * 0.9 * fw, y = -0.2 + Math.sin(a) * 0.9, dir = lerp(-0.55, 0.8, k) + (r - 0.5) * 0.6, l = 0.12 + h * 0.3 + r * 0.12, t = tone(x, y, r);
-      lock(c, [[x, y], [x + Math.cos(a) * l * 0.7, y + Math.sin(a) * l], [x + Math.cos(a) * l * 0.5 + dir * 0.3 * h + sw * 3, y + Math.sin(a) * l * 0.9 + 0.1 + (1 - h) * 0.3]], 0.13, t[0], t[1]);
+      // Each lock lies along the head and lifts a little at the tip.
+      const k = i / 23, a = Math.PI * (1.0 + k), r = rnd(i), h = -Math.sin(a), d = k < 0.36 ? -1 : 1, R = 0.93, x = Math.cos(a) * R * fw, y = -0.2 + Math.sin(a) * (R + 0.08), t = tone(x, y, r), l = 0.34 + r * 0.14;
+      const tx = -Math.sin(a) * d, ty = Math.cos(a) * d, o1 = 0.1 + h * 0.1, o2 = 0.03 + h * (0.06 + r * 0.12);
+      lock(c, [[x - tx * 0.1, y - ty * 0.1], [x + tx * l * 0.55 + Math.cos(a) * o1, y + ty * l * 0.55 + Math.sin(a) * o1], [x + tx * l + Math.cos(a) * o2 + sw * 3, y + ty * l + Math.sin(a) * o2]], 0.12, t[0], t[1]);
     }
     // A loose curl at the top.
     lock(c, [[-0.02 + s * 0.1, -1.12], [-0.12, -1.5], [-0.36 + sw * 3, -1.27]], 0.055, hc.dark, hc.base); lock(c, [[0.08 + s * 0.1, -1.12], [0.0, -1.47], [-0.26 + sw * 3, -1.36]], 0.045, hc.base, hc.light);
     // Rows over the top, back to front, sweeping to one side.
-    for (let row = 0; row < 4; row++) for (let i = 0; i < 9; i++) {
-      const r = rnd(row * 31 + i * 7), q = rnd(i * 5 + row), lon = lerp(-1.15, 1.1, (i + (row % 2) * 0.5) / 8.5), p = pt(lon, 1.22 - row * 0.13 + r * 0.06), len = 0.42 + q * 0.2, t = tone(p[0], p[1], r), sweep = lerp(-0.3, 0.5, (i + 1) / 9);
-      lock(c, [p, [p[0] + sweep * len * 0.6 + (q - 0.5) * 0.16, p[1] - 0.12 + (r - 0.5) * 0.1], [X(p[0] + sweep * len * 1.5 + (r - 0.5) * 0.12) + sw, p[1] + len * 0.62]], 0.12 + r * 0.04, t[0], t[1]);
+    for (let row = 0; row < 4; row++) for (let i = 0; i < 17; i++) {
+      const r = rnd(row * 31 + i * 7), q = rnd(i * 5 + row), k = (i + (row % 2) * 0.5) / 16.5, lon = lerp(-1.15, 1.1, k), p = pt(lon, 1.24 - row * 0.12 + r * 0.05), len = 0.46 + q * 0.2, t = tone(p[0], p[1], r), sweep = lerp(-0.42, 0.42, k) - 0.1 * look.fringe;
+      lock(c, [p, [p[0] + sweep * len * 0.4 + (q - 0.5) * 0.08, p[1] - 0.05], [X(p[0] + sweep * len * 1.5 + (r - 0.5) * 0.1) + sw, p[1] + len * 0.6]], 0.062 + r * 0.03, t[0], t[1]);
     }
     // The fringe, lower on one side, with a few wisps on the forehead.
-    for (let i = 0; i < 17; i++) {
-      const k = i / 16, r = rnd(i * 13 + 3), lon = lerp(-1.12, 1.05, k), base = lerp(0.52, 0.7, smooth(k * 1.3 - 0.2)) + hl - Math.pow(Math.abs(k * 2 - 1), 3) * 0.16, a = pt(lon, base + 0.24), e = pt(lon - 0.14 + k * 0.3 + (r - 0.5) * 0.18, base - 0.03 + r * 0.07), t = tone(a[0], a[1], r);
-      lock(c, [a, [a[0] + (r - 0.5) * 0.12 - 0.03, (a[1] + e[1]) / 2 - 0.02], [X(e[0]) + sw, e[1]]], 0.1, t[0], t[1]);
+    for (let i = 0; i < 25; i++) {
+      const k = i / 24, r = rnd(i * 13 + 3), lon = lerp(-1.12, 1.05, k), base = lerp(0.52, 0.7, smooth(k * 1.3 - 0.2)) + hl - Math.pow(Math.abs(k * 2 - 1), 3) * 0.16 + look.fringe * (k < 0.55 ? -0.1 * Math.sin(k / 0.55 * Math.PI) : 0.08 * Math.sin((k - 0.55) / 0.45 * Math.PI)), a = pt(lon, base + 0.24), e = pt(lon - 0.14 + k * 0.3 - look.fringe * 0.16 * (1 - k) + (r - 0.5) * 0.12, base - 0.03 + r * 0.07), t = tone(a[0], a[1], r);
+      lock(c, [a, [a[0] + (r - 0.5) * 0.12 - 0.03, (a[1] + e[1]) / 2 - 0.02], [X(e[0]) + sw, e[1]]], 0.075, t[0], t[1]);
     }
-    c.save(); c.globalAlpha = 0.22;
+    c.save(); c.globalAlpha = 0.1;
     for (let i = 0; i < 34; i++) { const r = rnd(i + 200), q = rnd(i + 300), p = pt(lerp(-1.0, 0.7, r), 0.75 + q * 0.4), z = lerp(-0.12, 0.18, r); line(c, [p, [p[0] + z * 0.6, p[1] - 0.06], [p[0] + z * 1.4, p[1] + 0.03]], mix(hc.light, '#d8c4b8', 0.25), 0.007 + q * 0.006); }
     c.restore();
     soft(c, -0.36 + s * 0.12, -0.98, 0.45, 0.16, '#ffe2c4', 0.12);
